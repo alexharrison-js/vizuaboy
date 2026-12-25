@@ -58,19 +58,14 @@
     <div class="panel">
       <div class="ph"><span>SESSION SOURCES</span><span id="sourceCount">0 FILES</span></div>
       <div class="pb">
-        <!-- Hidden file input lives OUTSIDE the label, visually hidden but focusable -->
-        <input id="files" class="vh-input" type="file" multiple
-               accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.mid,.midi">
-
-        <!-- Clicking the dropzone opens the picker natively -->
-        <label class="filezone" id="drop" for="files">
-          <strong>＋ Drop audio, stems or MIDI here</strong>
+        <!-- iOS-SAFE FILE PICKER: the input covers the whole dropzone -->
+        <div class="filezone picker-wrap" id="drop">
+          <strong>＋ Tap or drop audio, stems or MIDI here</strong>
           WAV · AIFF · MP3 · M4A · OGG · FLAC · AAC · MIDI<br>
           <span class="small">Multiple files supported · files stay on your device</span>
-        </label>
-
-        <!-- Native label-button: guaranteed to open picker on every browser -->
-        <label class="btn-wide native-pick" for="files">SELECT AUDIO / MIDI FILES</label>
+          <input id="files" class="picker-input" type="file" multiple
+                 accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.mid,.midi">
+        </div>
 
         <div id="tracks" style="margin-top:8px"><div class="small">No audio tracks loaded yet.</div></div>
         <div class="midi-info" id="midiInfo" style="margin-top:8px">
@@ -86,15 +81,13 @@
     <div class="panel">
       <div class="ph"><span>BACKGROUND MEDIA / DISTORTION</span><span id="bgMediaStatus" class="muted">NONE</span></div>
       <div class="pb">
-        <input id="bgFiles" class="vh-input" type="file" accept="image/*,video/*">
-
-        <label class="filezone" id="bgDrop" for="bgFiles">
-          <strong>＋ Drop an image or short video as background</strong>
+        <!-- iOS-SAFE FILE PICKER -->
+        <div class="filezone picker-wrap" id="bgDrop">
+          <strong>＋ Tap or drop an image or short video as background</strong>
           PNG · JPG · WEBP · MP4 · WEBM · MOV<br>
           <span class="small">The visualizer warps and reacts to your background in real time</span>
-        </label>
-
-        <label class="btn-wide native-pick" for="bgFiles">SELECT BACKGROUND IMAGE / VIDEO</label>
+          <input id="bgFiles" class="picker-input" type="file" accept="image/*,video/*">
+        </div>
 
         <div class="field" style="margin-top:10px">
           <label>DISTORTION MODE</label>
