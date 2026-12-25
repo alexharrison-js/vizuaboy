@@ -1,0 +1,95 @@
+import { state } from './state.js';
+import { getAnalysis, stereoFrame, getTime } from './audio-engine.js';
+import { createAnalysisState, updateAnalysis } from './analysis.js';
+import { drawDistortedBackground, syncBackgroundPlayback } from './background-media.js';
+
+import terrain from './visualizers/terrain.js';
+import orbit from './visualizers/orbit.js';
+import bars from './visualizers/bars.js';
+import particles from './visualizers/particles.js';
+import hybrid from './visualizers/hybrid.js';
+import minimal from './visualizers/minimal.js';
+import y2k from './visualizers/y2k-matrix.js';
+import chromatic from './visualizers/chromatic-prism.js';
+import pointcloud from './visualizers/point-cloud.js';
+import glitch from './visualizers/glitch-mosaic.js';
+import dashboard from './visualizers/dashboard/index.js';
+
+const MODES = {
+  terrain, orbit, bars, particles, hybrid, minimal,
+  y2k, chromatic, pointcloud, glitch, dashboard,
+};
+
+let canvas, ctx, raf = 0, last = 0;
+let analysisState = createAnalysisState();
+let liveAnalysis = null;
+let liveStereo = null;
+
+export function initVisual(canvasEl) {
+  canvas = canvasEl;
+  ctx = canvas.getContext('2d', { alpha: false });
+  resize();
+  last = performance.now();
+  raf = requestAnimationFrame(loop);
+}
+
+export function resize() {
+  const [aw, ah] = state.aspect.split(':').map(Number);
+  const w = 1920;
+  canvas.width = w;
+  canvas.height = Math.round(w * ah / aw);
+}
+
+export function getCanvas() { return canvas; }
+
+function loop(ts) {
+  const dt = Math.min(0.05, (ts - last) / 1000 || 0);
+  last = ts;
+
+  const speed = 0.2 + state.motion * 2.2;
+  state.phase += dt * speed;
+
+  liveAnalysis = getAnalysis(state.driverId);
+  analysisState = updateAnalysis(liveAnalysis, analysisState);
+  liveStereo = stereoFrame(state.driverId);
+
+  syncBackgroundPlayback(state.playing, getTime());
+  render(ts / 1000, dt);
+
+  raf = requestAnimationFrame(loop);
+}
+
+export function render(t, dt) {
+  const g = ctx, w = canvas.width, h = canvas.height;
+
+  // If dashboard mode is active without background, dashboard draws its own light paper bg.
+  // Otherwise fill background color.
+  if (state.mode !== 'dashboard' || state.bgMedia) {
+    g.fillStyle = state.bg;
+    g.fillRect(0, 0, w, h);
+  }
+
+  let bgDrawn = false;
+  if (state.bgMedia) {
+    bgDrawn = drawDistortedBackground({
+      g, w, h, t,
+      analysis: liveAnalysis,
+      analysisState,
+      state,
+    });
+  }
+
+  const viz = MODES[state.mode] || hybrid;
+  viz({
+    g, w, h, t, dt,
+    analysis: liveAnalysis,
+    analysisState,
+    stereo: liveStereo,
+    state,
+    bgDrawn,
+  });
+}
+
+export function stopVisual() {
+  cancelAnimationFrame(raf);
+}
