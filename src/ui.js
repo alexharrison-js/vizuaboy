@@ -1,11 +1,17 @@
 import { state } from './state.js';
 import { PALETTES, randomPalette } from './palette.js';
 import {
-  decodeAudioFile, addAudioBuffer, removeSource,
-  setSourceVolume, setSourceMuted, play, stop, ensureAudio,
+  decodeAudioFile,
+  addAudioBuffer,
+  removeSource,
+  setSourceVolume,
+  setSourceMuted,
+  play,
+  stop,
+  ensureAudio,
 } from './audio-engine.js';
 import { parseMidi, getBpm } from './midi.js';
-import { resize, initVisual } from './visual-engine.js';
+import { resize } from './visual-engine.js';
 import { exportBundle, snapshot } from './export.js';
 import { loadBackgroundFile, clearBackground } from './background-media.js';
 
@@ -20,7 +26,7 @@ export function setStatus(s) {
   if (el) el.textContent = s;
 }
 
-function showError(msg) {
+export function showError(msg) {
   console.error('[vizuaboy] ERROR:', msg);
   const banner = $('errorBanner');
   const text = $('errorBannerText');
@@ -30,12 +36,12 @@ function showError(msg) {
   }
 }
 
-function hideError() {
+export function hideError() {
   const banner = $('errorBanner');
   if (banner) banner.style.display = 'none';
 }
 
-function showUploadProgress(visible, label, pct, mode) {
+export function showUploadProgress(visible, label, pct, mode) {
   const wrap = $('uploadProgressWrap');
   const fill = $('uploadProgressFill');
   const lbl = $('uploadProgressLabel');
@@ -45,6 +51,7 @@ function showUploadProgress(visible, label, pct, mode) {
     wrap.style.display = 'none';
     return;
   }
+
   wrap.style.display = 'block';
   fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
   lbl.textContent = label || '';
@@ -71,6 +78,10 @@ function fmtBytes(n) {
   return (n / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
+function tick(ms = 40) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
 /* ─────────────────────────────────────────────────────────────
    AUDIO / MIDI LOADING WITH PROGRESS + ERRORS
    ───────────────────────────────────────────────────────────── */
@@ -90,7 +101,12 @@ async function loadFiles(fileList) {
   let okCount = 0;
   const errors = [];
 
-  ensureAudio();
+  try {
+    ensureAudio();
+  } catch (err) {
+    showError('Audio engine unavailable: ' + (err.message || err));
+    return;
+  }
 
   showUploadProgress(true, `0 / ${total} — preparing…`, 0, '');
 
@@ -119,6 +135,7 @@ async function loadFiles(fileList) {
 
         parseMidi(buf, f.name);
         okCount++;
+
         setStep(1, `[${idx + 1}/${total}] MIDI loaded: ${f.name}`, 'done');
         setStatus('MIDI loaded: ' + f.name + ' (' + fmtBytes(f.size) + ')');
         await tick(120);
@@ -143,7 +160,6 @@ async function loadFiles(fileList) {
         continue;
       }
 
-      // Unsupported
       const msg = `Unsupported file "${f.name}" (${f.type || ext || 'unknown'}). Audio: WAV/MP3/M4A/OGG/FLAC/AIFF. MIDI: .mid/.midi`;
       errors.push(msg);
       setStep(1, `[${idx + 1}/${total}] Skipped: ${f.name}`, 'error');
@@ -173,10 +189,6 @@ async function loadFiles(fileList) {
   }, 1200);
 }
 
-function tick(ms = 40) {
-  return new Promise(r => setTimeout(r, ms));
-}
-
 /* ─────────────────────────────────────────────────────────────
    BACKGROUND MEDIA LOADING
    ───────────────────────────────────────────────────────────── */
@@ -195,8 +207,7 @@ async function loadBackground(fileList) {
   const isVideo = f.type.startsWith('video/') || VIDEO_EXTS.includes(ext);
 
   if (!isImage && !isVideo) {
-    const msg = `Background must be an image (PNG/JPG/WEBP) or short video (MP4/WEBM). Got: ${f.name}`;
-    showError(msg);
+    showError(`Background must be an image (PNG/JPG/WEBP) or short video (MP4/WEBM). Got: ${f.name}`);
     setStatus('Background failed');
     return;
   }
@@ -205,7 +216,10 @@ async function loadBackground(fileList) {
     showUploadProgress(true, `Loading background: ${f.name} (${fmtBytes(f.size)})`, 30, '');
     const media = await loadBackgroundFile(f);
     showUploadProgress(true, `Background ready: ${f.name}`, 100, 'done');
-    $('bgMediaStatus').textContent = media.type.toUpperCase() + ' · ' + media.width + '×' + media.height;
+
+    const statusEl = $('bgMediaStatus');
+    if (statusEl) statusEl.textContent = media.type.toUpperCase() + ' · ' + media.width + '×' + media.height;
+
     setStatus('Background loaded: ' + f.name);
     setTimeout(() => showUploadProgress(false), 900);
   } catch (err) {
@@ -222,6 +236,8 @@ async function loadBackground(fileList) {
 
 function renderSources() {
   const el = $('tracks');
+  if (!el) return;
+
   const audio = state.sources.filter(s => s.kind === 'audio');
   const midi = state.sources.filter(s => s.kind === 'midi');
 
@@ -237,7 +253,10 @@ function renderSources() {
       cb.type = 'checkbox';
       cb.checked = !s.muted;
       cb.title = 'Include in mix';
-      cb.onchange = () => { setSourceMuted(s.id, !cb.checked); renderDriverSelect(); };
+      cb.onchange = () => {
+        setSourceMuted(s.id, !cb.checked);
+        renderDriverSelect();
+      };
 
       const name = document.createElement('span');
       name.className = 'src-name';
@@ -250,7 +269,9 @@ function renderSources() {
 
       const vol = document.createElement('input');
       vol.type = 'range';
-      vol.min = 0; vol.max = 1.5; vol.step = 0.01;
+      vol.min = 0;
+      vol.max = 1.5;
+      vol.step = 0.01;
       vol.value = s.volume;
       vol.title = 'Track volume';
       vol.oninput = () => setSourceVolume(s.id, +vol.value);
@@ -258,20 +279,32 @@ function renderSources() {
       const rm = document.createElement('button');
       rm.textContent = '✕';
       rm.title = 'Remove';
-      rm.onclick = () => { removeSource(s.id); renderSources(); renderDriverSelect(); };
+      rm.onclick = () => {
+        removeSource(s.id);
+        renderSources();
+        renderDriverSelect();
+      };
 
       row.append(cb, name, badge, vol, rm);
       el.append(row);
     }
   }
 
-  $('sourceCount').textContent = `${audio.length} AUDIO · ${midi.length ? 'MIDI LOADED' : 'NO MIDI'}`;
+  const countEl = $('sourceCount');
+  if (countEl) {
+    countEl.textContent = `${audio.length} AUDIO · ${midi.length ? 'MIDI LOADED' : 'NO MIDI'}`;
+  }
 
   if (midi.length) {
-    $('midiInfo').textContent = `${midi[0].name}: ${midi[0].midi.length} notes · ${midi[0].trackCount} track(s) · ${getBpm()} BPM`;
-    $('bpmLabel').textContent = getBpm() + ' BPM';
+    const midiInfo = $('midiInfo');
+    if (midiInfo) {
+      midiInfo.textContent = `${midi[0].name}: ${midi[0].midi.length} notes · ${midi[0].trackCount} track(s) · ${getBpm()} BPM`;
+    }
+    const bpmLabel = $('bpmLabel');
+    if (bpmLabel) bpmLabel.textContent = getBpm() + ' BPM';
   } else {
-    $('bpmLabel').textContent = 'AUDIO REACTIVE';
+    const bpmLabel = $('bpmLabel');
+    if (bpmLabel) bpmLabel.textContent = 'AUDIO REACTIVE';
   }
 
   renderDriverSelect();
@@ -279,8 +312,11 @@ function renderSources() {
 
 function renderDriverSelect() {
   const sel = $('driverSelect');
+  if (!sel) return;
+
   const current = state.driverId;
   sel.innerHTML = '<option value="mix">Combined mix</option>';
+
   for (const s of state.sources) {
     if (s.kind !== 'audio') continue;
     const opt = document.createElement('option');
@@ -288,6 +324,7 @@ function renderDriverSelect() {
     opt.textContent = s.name;
     sel.append(opt);
   }
+
   sel.value = [...sel.options].some(o => o.value === current) ? current : 'mix';
   state.driverId = sel.value;
 }
@@ -297,10 +334,15 @@ function renderDriverSelect() {
    ───────────────────────────────────────────────────────────── */
 
 function syncColorInputs() {
-  $('bg').value = state.bg;
-  $('accent').value = state.primary;
-  $('accent2').value = state.secondary;
-  $('grid').value = state.grid;
+  const bg = $('bg');
+  const accent = $('accent');
+  const accent2 = $('accent2');
+  const grid = $('grid');
+
+  if (bg) bg.value = state.bg;
+  if (accent) accent.value = state.primary;
+  if (accent2) accent2.value = state.secondary;
+  if (grid) grid.value = state.grid;
 
   document.documentElement.style.setProperty('--bg', state.bg);
   document.documentElement.style.setProperty('--accent', state.primary);
@@ -329,108 +371,138 @@ function applyPalette(name) {
 
 export function bindUI() {
   // Transport
-  $('play').onclick = () => {
-    if (state.playing) {
-      stop(false);
-      $('play').textContent = '▶ PLAY';
-    } else {
-      try {
-        if (play()) {
-          $('play').textContent = 'Ⅱ PAUSE';
-          setStatus('Playing · ' + state.sources.filter(s => s.kind === 'audio').length + ' source(s)');
-        } else {
-          showError('No audio loaded. Drop a WAV, MP3 or M4A first.');
-          setStatus('Load audio first');
+  const playBtn = $('play');
+  if (playBtn) {
+    playBtn.onclick = () => {
+      if (state.playing) {
+        stop(false);
+        playBtn.textContent = '▶ PLAY';
+      } else {
+        try {
+          if (play()) {
+            playBtn.textContent = 'Ⅱ PAUSE';
+            setStatus('Playing · ' + state.sources.filter(s => s.kind === 'audio').length + ' source(s)');
+          } else {
+            showError('No audio loaded. Drop a WAV, MP3 or M4A first.');
+            setStatus('Load audio first');
+          }
+        } catch (err) {
+          showError('Playback failed: ' + (err.message || err));
         }
-      } catch (err) {
-        showError('Playback failed: ' + (err.message || err));
       }
-    }
-  };
+    };
+  }
 
-  $('stop').onclick = () => {
-    stop(true);
-    $('play').textContent = '▶ PLAY';
-  };
+  const stopBtn = $('stop');
+  if (stopBtn) {
+    stopBtn.onclick = () => {
+      stop(true);
+      if (playBtn) playBtn.textContent = '▶ PLAY';
+    };
+  }
 
   // Error banner close
-  $('errorBannerClose').onclick = hideError;
+  const errClose = $('errorBannerClose');
+  if (errClose) errClose.onclick = hideError;
 
   // ── AUDIO file input ─────────────────────────────────────
+  // Label[for="files"] opens the picker natively — no JS .click() here.
   const fileInput = $('files');
-  fileInput.addEventListener('change', e => {
-    const files = [...e.target.files];
-    console.log('[vizuaboy] audio input change:', files.length, 'file(s)');
-    loadFiles(files);
-    e.target.value = '';
-  });
+  if (fileInput) {
+    fileInput.addEventListener('change', e => {
+      const files = [...e.target.files];
+      console.log('[vizuaboy] audio input change:', files.length, 'file(s)');
+      loadFiles(files);
+      e.target.value = '';
+    });
+  }
 
   const drop = $('drop');
-  drop.addEventListener('click', e => {
-    if (e.target !== fileInput) fileInput.click();
-  });
-  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('drag'); });
-  drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
-  drop.addEventListener('drop', e => {
-    e.preventDefault();
-    drop.classList.remove('drag');
-    console.log('[vizuaboy] audio drop:', e.dataTransfer.files.length, 'file(s)');
-    loadFiles([...e.dataTransfer.files]);
-  });
-
-  $('pickAudio').onclick = () => fileInput.click();
+  if (drop) {
+    drop.addEventListener('dragover', e => {
+      e.preventDefault();
+      drop.classList.add('drag');
+    });
+    drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+    drop.addEventListener('drop', e => {
+      e.preventDefault();
+      drop.classList.remove('drag');
+      console.log('[vizuaboy] audio drop:', e.dataTransfer.files.length, 'file(s)');
+      loadFiles([...e.dataTransfer.files]);
+    });
+  }
 
   // ── BACKGROUND media input ───────────────────────────────
+  // Label[for="bgFiles"] opens the picker natively — no JS .click() here.
   const bgInput = $('bgFiles');
-  bgInput.addEventListener('change', e => {
-    const files = [...e.target.files];
-    console.log('[vizuaboy] bg input change:', files.length, 'file(s)');
-    loadBackground(files);
-    e.target.value = '';
-  });
+  if (bgInput) {
+    bgInput.addEventListener('change', e => {
+      const files = [...e.target.files];
+      console.log('[vizuaboy] bg input change:', files.length, 'file(s)');
+      loadBackground(files);
+      e.target.value = '';
+    });
+  }
 
   const bgDrop = $('bgDrop');
-  bgDrop.addEventListener('click', e => {
-    if (e.target !== bgInput) bgInput.click();
-  });
-  bgDrop.addEventListener('dragover', e => { e.preventDefault(); bgDrop.classList.add('drag'); });
-  bgDrop.addEventListener('dragleave', () => bgDrop.classList.remove('drag'));
-  bgDrop.addEventListener('drop', e => {
-    e.preventDefault();
-    bgDrop.classList.remove('drag');
-    console.log('[vizuaboy] bg drop:', e.dataTransfer.files.length, 'file(s)');
-    loadBackground([...e.dataTransfer.files]);
-  });
+  if (bgDrop) {
+    bgDrop.addEventListener('dragover', e => {
+      e.preventDefault();
+      bgDrop.classList.add('drag');
+    });
+    bgDrop.addEventListener('dragleave', () => bgDrop.classList.remove('drag'));
+    bgDrop.addEventListener('drop', e => {
+      e.preventDefault();
+      bgDrop.classList.remove('drag');
+      console.log('[vizuaboy] bg drop:', e.dataTransfer.files.length, 'file(s)');
+      loadBackground([...e.dataTransfer.files]);
+    });
+  }
 
-  $('pickBg').onclick = () => bgInput.click();
+  const clearBgBtn = $('clearBg');
+  if (clearBgBtn) {
+    clearBgBtn.onclick = () => {
+      clearBackground();
+      const statusEl = $('bgMediaStatus');
+      if (statusEl) statusEl.textContent = 'NONE';
+      setStatus('Background removed');
+    };
+  }
 
-  $('clearBg').onclick = () => {
-    clearBackground();
-    $('bgMediaStatus').textContent = 'NONE';
-    setStatus('Background removed');
-  };
+  const bgDistortMode = $('bgDistortMode');
+  if (bgDistortMode) bgDistortMode.onchange = e => { state.bgDistortMode = e.target.value; };
 
-  $('bgDistortMode').onchange = e => { state.bgDistortMode = e.target.value; };
+  const bgOpacity = $('bgOpacity');
+  if (bgOpacity) {
+    bgOpacity.oninput = e => {
+      state.bgOpacity = +e.target.value / 100;
+      const out = $('bgOpacityVal');
+      if (out) out.textContent = e.target.value + '%';
+    };
+  }
 
-  $('bgOpacity').oninput = e => {
-    state.bgOpacity = +e.target.value / 100;
-    $('bgOpacityVal').textContent = e.target.value + '%';
-  };
-
-  $('bgDistort').oninput = e => {
-    state.bgDistort = +e.target.value / 100;
-    $('bgDistortVal').textContent = e.target.value + '%';
-  };
+  const bgDistort = $('bgDistort');
+  if (bgDistort) {
+    bgDistort.oninput = e => {
+      state.bgDistort = +e.target.value / 100;
+      const out = $('bgDistortVal');
+      if (out) out.textContent = e.target.value + '%';
+    };
+  }
 
   // Driver
-  $('driverSelect').onchange = e => { state.driverId = e.target.value; };
+  const driverSelect = $('driverSelect');
+  if (driverSelect) driverSelect.onchange = e => { state.driverId = e.target.value; };
 
   // Visual modes
   document.querySelectorAll('[data-mode]').forEach(b => {
     b.onclick = () => {
       state.mode = b.dataset.mode;
       document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x === b));
-      $('subOverlay').textContent = `${state.sources.filter(s => s.kind === 'audio').length} SOURCE(S) · ${state.mode.toUpperCase()}`;
+      const sub = $('subOverlay');
+      if (sub) {
+        sub.textContent = `${state.sources.filter(s => s.kind === 'audio').length} SOURCE(S) · ${state.mode.toUpperCase()}`;
+      }
     };
   });
 
@@ -445,25 +517,42 @@ export function bindUI() {
   };
 
   for (const [id, [key, out, div]] of Object.entries(sliders)) {
-    $(id).oninput = () => {
-      state[key] = +$(id).value / div;
-      $(out).textContent = $(id).value + '%';
+    const input = $(id);
+    if (!input) continue;
+    input.oninput = () => {
+      state[key] = +input.value / div;
+      const outEl = $(out);
+      if (outEl) outEl.textContent = input.value + '%';
     };
   }
 
   // Checkboxes
-  $('glow').onchange = e => { state.bloom = e.target.checked; };
-  $('labels').onchange = e => { state.overlay = e.target.checked; };
+  const glow = $('glow');
+  if (glow) glow.onchange = e => { state.bloom = e.target.checked; };
+
+  const labels = $('labels');
+  if (labels) labels.onchange = e => { state.overlay = e.target.checked; };
 
   // Palette swatches
-  $('presets').onclick = e => {
-    const b = e.target.closest('[data-p]');
-    if (b) applyPalette(b.dataset.p);
-  };
+  const presets = $('presets');
+  if (presets) {
+    presets.onclick = e => {
+      const b = e.target.closest('[data-p]');
+      if (b) applyPalette(b.dataset.p);
+    };
+  }
 
   // Color inputs
-  for (const [id, key] of [['bg', 'bg'], ['accent', 'primary'], ['accent2', 'secondary'], ['grid', 'grid']]) {
-    $(id).oninput = e => {
+  const colorBindings = [
+    ['bg', 'bg'],
+    ['accent', 'primary'],
+    ['accent2', 'secondary'],
+    ['grid', 'grid'],
+  ];
+  for (const [id, key] of colorBindings) {
+    const input = $(id);
+    if (!input) continue;
+    input.oninput = e => {
       state[key] = e.target.value;
       state.paletteName = null;
       syncPaletteSwatch(null);
@@ -471,38 +560,61 @@ export function bindUI() {
     };
   }
 
-  $('random').onclick = () => {
-    Object.assign(state, randomPalette());
-    state.paletteName = null;
-    syncPaletteSwatch(null);
-    syncColorInputs();
-  };
+  const randomBtn = $('random');
+  if (randomBtn) {
+    randomBtn.onclick = () => {
+      Object.assign(state, randomPalette());
+      state.paletteName = null;
+      syncPaletteSwatch(null);
+      syncColorInputs();
+    };
+  }
 
   // Title
-  $('title').oninput = e => {
-    state.title = e.target.value || 'SEQUENCE / VISUAL';
-    $('titleOverlay').textContent = state.title;
-  };
+  const title = $('title');
+  if (title) {
+    title.oninput = e => {
+      state.title = e.target.value || 'SEQUENCE / VISUAL';
+      const overlay = $('titleOverlay');
+      if (overlay) overlay.textContent = state.title;
+    };
+  }
 
   // Export settings
-  $('aspect').onchange = e => {
-    state.aspect = e.target.value;
-    resize();
-  };
+  const aspect = $('aspect');
+  if (aspect) {
+    aspect.onchange = e => {
+      state.aspect = e.target.value;
+      resize();
+    };
+  }
 
-  $('quality').onchange = e => { state.qualityMbps = +e.target.value; };
-  $('fps').onchange = e => { state.fps = +e.target.value; };
-  $('includeAudio').onchange = e => { state.embedAudio = e.target.checked; };
-  $('separateAudio').onchange = e => { state.includeWav = e.target.checked; };
+  const quality = $('quality');
+  if (quality) quality.onchange = e => { state.qualityMbps = +e.target.value; };
+
+  const fps = $('fps');
+  if (fps) fps.onchange = e => { state.fps = +e.target.value; };
+
+  const includeAudio = $('includeAudio');
+  if (includeAudio) includeAudio.onchange = e => { state.embedAudio = e.target.checked; };
+
+  const separateAudio = $('separateAudio');
+  if (separateAudio) separateAudio.onchange = e => { state.includeWav = e.target.checked; };
 
   // Actions
-  $('snapshot').onclick = snapshot;
-  $('fullscreen').onclick = () => {
-    const p = document.querySelector('.preview');
-    if (p.requestFullscreen) p.requestFullscreen();
-  };
+  const snapshotBtn = $('snapshot');
+  if (snapshotBtn) snapshotBtn.onclick = snapshot;
 
-  $('export').onclick = exportBundle;
+  const fullscreenBtn = $('fullscreen');
+  if (fullscreenBtn) {
+    fullscreenBtn.onclick = () => {
+      const p = document.querySelector('.preview');
+      if (p && p.requestFullscreen) p.requestFullscreen();
+    };
+  }
+
+  const exportBtn = $('export');
+  if (exportBtn) exportBtn.onclick = exportBundle;
 
   // Initial sync
   syncColorInputs();
