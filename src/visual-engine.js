@@ -16,8 +16,17 @@ import glitch from './visualizers/glitch-mosaic.js';
 import dashboard from './visualizers/dashboard/index.js';
 
 const MODES = {
-  terrain, orbit, bars, particles, hybrid, minimal,
-  y2k, chromatic, pointcloud, glitch, dashboard,
+  terrain,
+  orbit,
+  bars,
+  particles,
+  hybrid,
+  minimal,
+  y2k,
+  chromatic,
+  pointcloud,
+  glitch,
+  dashboard,
 };
 
 let canvas, ctx, raf = 0, last = 0;
@@ -34,6 +43,7 @@ export function initVisual(canvasEl) {
 }
 
 export function resize() {
+  if (!canvas) return;
   const [aw, ah] = state.aspect.split(':').map(Number);
   const w = 1920;
   canvas.width = w;
@@ -60,10 +70,13 @@ function loop(ts) {
 }
 
 export function render(t, dt) {
-  const g = ctx, w = canvas.width, h = canvas.height;
+  if (!ctx) return;
 
-  // If dashboard mode is active without background, dashboard draws its own light paper bg.
-  // Otherwise fill background color.
+  const g = ctx;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Dashboard draws its own light paper background unless a background media is loaded
   if (state.mode !== 'dashboard' || state.bgMedia) {
     g.fillStyle = state.bg;
     g.fillRect(0, 0, w, h);
@@ -72,7 +85,10 @@ export function render(t, dt) {
   let bgDrawn = false;
   if (state.bgMedia) {
     bgDrawn = drawDistortedBackground({
-      g, w, h, t,
+      g,
+      w,
+      h,
+      t,
       analysis: liveAnalysis,
       analysisState,
       state,
@@ -80,8 +96,13 @@ export function render(t, dt) {
   }
 
   const viz = MODES[state.mode] || hybrid;
+
   viz({
-    g, w, h, t, dt,
+    g,
+    w,
+    h,
+    t,
+    dt,
     analysis: liveAnalysis,
     analysisState,
     stereo: liveStereo,
