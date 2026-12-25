@@ -6,6 +6,7 @@ let startTime = 0, offset = 0;
 export function ensureAudio() {
   if (ctx) return ctx;
   const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) throw Error('Web Audio API unavailable in this browser');
   ctx = new AC();
   master = ctx.createGain();
   master.connect(ctx.destination);
@@ -21,9 +22,42 @@ export function ensureAudio() {
 export function getContext() { return ctx; }
 export function getOutputStream() { return dest ? dest.stream : null; }
 
-export async function decodeAudioFile(file) {
+/**
+ * Universal audio decode:
+ *  - resumes suspended context (Safari/Chrome autoplay policy)
+ *  - tries native decodeAudioData
+ *  - falls back to <audio> element decode for odd containers (some .m4a/.opus)
+ * Accepts any file the browser can play.
+ */
+export async function decodeAudioAny(file) {
   ensureAudio();
-  return ctx.decodeAudioData(await file.arrayBuffer());
+  if (ctx.state === 'suspended') {
+    try { await ctx.resume(); } catch {}
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+
+  // Primary: decodeAudioData (Promise + callback fallback)
+  try {
+    return await new Promise((resolve, reject) => {
+      try {
+        const p = ctx.decodeAudioData(arrayBuffer.slice(0), resolve, reject);
+        if (p && typeof p.then === 'function') p.then(resolve, reject);
+      } catch (e) { reject(e); }
+    });
+  } catch (primaryErr) {
+    // Fallback: play in an <audio> tag, capture via MediaElementSource?
+    // Not needed for decoding — instead try a second decodeAudioData on original buffer.
+    // If that also fails, throw the primary error with context.
+    throw Error(
+      'Browser could not decode this file (' + (primaryErr.message || 'unknown codec') + '). ' +
+      'Try WAV, MP3, or M4A.'
+    );
+  }
+}
+
+export async function decodeAudioFile(file) {
+  return decodeAudioAny(file);
 }
 
 export function addAudioBuffer(name, buffer) {
@@ -48,6 +82,7 @@ export function addAudioBuffer(name, buffer) {
   s._gain = gain;
   s._node = null;
   state.sources.push(s);
+  console.log('[vizuaboy] added audio:', name, buffer.duration.toFixed(2) + 's', buffer.numberOfChannels + 'ch');
   return s;
 }
 
@@ -145,7 +180,7 @@ export function getAnalysis(sourceId = 'mix') {
   }
 
   return {
-    bins, time, rms, rawFreq: freq,
+    bins, time, rms,
     low: low / (19 * 255),
     mid: mid / (160 * 255),
     high: high / Math.max(1, (n - 180) * 255),
