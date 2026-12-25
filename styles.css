@@ -13,6 +13,31 @@ button.hot{background:var(--accent);border-color:var(--accent);color:#171717;fon
 button:disabled{opacity:.4;cursor:not-allowed}
 .btn-wide{width:100%;margin-top:6px;font-size:11px;letter-spacing:.08em}
 
+/* Visually-hidden file input — stays in tab order and clickable */
+.vh-input{
+  position:absolute !important;
+  width:1px !important;
+  height:1px !important;
+  padding:0 !important;
+  margin:-1px !important;
+  overflow:hidden !important;
+  clip:rect(0,0,0,0) !important;
+  white-space:nowrap !important;
+  border:0 !important;
+  opacity:0 !important;
+}
+
+/* Native label-button that opens file picker without JS */
+.native-pick{
+  display:flex;align-items:center;justify-content:center;
+  width:100%;margin-top:6px;padding:9px 12px;
+  font:inherit;font-size:11px;letter-spacing:.08em;
+  color:var(--ink);background:#22252e;
+  border:1px solid var(--line);border-radius:4px;
+  cursor:pointer;user-select:none;text-align:center;
+}
+.native-pick:hover{border-color:var(--accent)}
+
 main{max-width:1500px;margin:auto;padding:16px;display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:14px}
 .stage{min-width:0}
 .preview{position:relative;background:var(--bg);border:1px solid var(--line);overflow:hidden;aspect-ratio:16/9;box-shadow:0 0 var(--glow) color-mix(in srgb,var(--accent) 15%,transparent)}
@@ -29,11 +54,10 @@ main{max-width:1500px;margin:auto;padding:16px;display:grid;grid-template-column
 .muted{color:var(--muted)}
 .small{font-size:10px;color:var(--muted)}
 
-.filezone{border:1px dashed #555966;border-radius:5px;padding:16px;text-align:center;color:var(--muted);cursor:pointer}
+.filezone{display:block;border:1px dashed #555966;border-radius:5px;padding:16px;text-align:center;color:var(--muted);cursor:pointer;user-select:none}
 .filezone.drag{border-color:var(--accent);background:#ff604711}
 .filezone strong{display:block;color:var(--ink);margin-bottom:4px}
 
-input[type=file]{display:none}
 input[type=color]{width:30px;height:25px;border:0;background:none;padding:0;vertical-align:middle}
 input[type=range]{width:100%;accent-color:var(--accent)}
 input[type=text]{width:100%;background:#11131a;border:1px solid var(--line);color:var(--ink);padding:8px;border-radius:3px}
@@ -48,7 +72,7 @@ input[type=text]{width:100%;background:#11131a;border:1px solid var(--line);colo
 
 .track{display:flex;align-items:center;gap:7px;padding:7px 0;border-bottom:1px solid var(--line);font-size:10px}
 .track:last-child{border:0}
-.track span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.track span.src-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .track input{width:68px;accent-color:var(--accent)}
 .track button{padding:3px 7px;font-size:10px}
 
@@ -77,12 +101,12 @@ progress{width:100%;height:5px;accent-color:var(--accent);display:none}
 .error-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0 10px;padding:10px 12px;background:#2a0f12;border:1px solid #ff6b6b;border-radius:5px;color:#ffb3b3;font-size:11px;line-height:1.4}
 .error-banner button{background:none;border:0;color:#ff6b6b;font-weight:bold;cursor:pointer;padding:2px 6px}
 
-/* ── Upload row feedback in track list ─────────────────────── */
-.track.failed{opacity:.55}
-.track.failed .src-name{text-decoration:line-through;color:#ff8888}
+/* ── Track badges ──────────────────────────────────────────── */
 .track .badge{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:3px;font-size:9px;letter-spacing:.08em}
 .track .badge.ok{background:#173d24;color:var(--accent2)}
 .track .badge.err{background:#4a1218;color:#ff8888}
+.track.failed{opacity:.55}
+.track.failed .src-name{text-decoration:line-through;color:#ff8888}
 
 @media(max-width:900px){
   main{grid-template-columns:1fr}
