@@ -2,43 +2,223 @@ import { state } from './state.js';
 import { PALETTES, randomPalette } from './palette.js';
 import {
   decodeAudioFile, addAudioBuffer, removeSource,
-  setSourceVolume, setSourceMuted, play, stop,
+  setSourceVolume, setSourceMuted, play, stop, ensureAudio,
 } from './audio-engine.js';
-import { parseMidi, getBpm, hasMidi } from './midi.js';
+import { parseMidi, getBpm } from './midi.js';
 import { resize, initVisual } from './visual-engine.js';
 import { exportBundle, snapshot } from './export.js';
 import { loadBackgroundFile, clearBackground } from './background-media.js';
 
 const $ = id => document.getElementById(id);
 
-export function setStatus(s) { $('status').textContent = s; }
+/* ─────────────────────────────────────────────────────────────
+   STATUS / PROGRESS / ERROR UI
+   ───────────────────────────────────────────────────────────── */
 
-function syncColorInputs() {
-  $('bg').value = state.bg;
-  $('accent').value = state.primary;
-  $('accent2').value = state.secondary;
-  $('grid').value = state.grid;
-
-  document.documentElement.style.setProperty('--bg', state.bg);
-  document.documentElement.style.setProperty('--accent', state.primary);
-  document.documentElement.style.setProperty('--accent2', state.secondary);
-  document.documentElement.style.setProperty('--grid', state.grid);
+export function setStatus(s) {
+  const el = $('status');
+  if (el) el.textContent = s;
 }
 
-function syncPaletteSwatch(name) {
-  document.querySelectorAll('.swatch').forEach(x => {
-    x.classList.toggle('active', x.dataset.p === name);
-  });
+function showError(msg) {
+  console.error('[vizuaboy] ERROR:', msg);
+  const banner = $('errorBanner');
+  const text = $('errorBannerText');
+  if (banner && text) {
+    text.textContent = msg;
+    banner.style.display = 'flex';
+  }
 }
 
-function applyPalette(name) {
-  const p = PALETTES[name];
-  if (!p) return;
-  [state.bg, state.primary, state.secondary, state.grid] = p;
-  state.paletteName = name;
-  syncColorInputs();
-  syncPaletteSwatch(name);
+function hideError() {
+  const banner = $('errorBanner');
+  if (banner) banner.style.display = 'none';
 }
+
+function showUploadProgress(visible, label, pct, mode) {
+  const wrap = $('uploadProgressWrap');
+  const fill = $('uploadProgressFill');
+  const lbl = $('uploadProgressLabel');
+  if (!wrap || !fill || !lbl) return;
+
+  if (!visible) {
+    wrap.style.display = 'none';
+    return;
+  }
+  wrap.style.display = 'block';
+  fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  lbl.textContent = label || '';
+  lbl.className = 'upload-progress-label' + (mode ? ' ' + mode : '');
+}
+
+/* ─────────────────────────────────────────────────────────────
+   HELPERS
+   ───────────────────────────────────────────────────────────── */
+
+const AUDIO_EXTS = ['wav', 'aif', 'aiff', 'mp3', 'm4a', 'ogg', 'oga', 'flac', 'aac', 'opus', 'webm', 'weba'];
+const MIDI_EXTS = ['mid', 'midi'];
+const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
+const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
+
+function extOf(name) {
+  const i = name.lastIndexOf('.');
+  return i >= 0 ? name.slice(i + 1).toLowerCase() : '';
+}
+
+function fmtBytes(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+/* ─────────────────────────────────────────────────────────────
+   AUDIO / MIDI LOADING WITH PROGRESS + ERRORS
+   ───────────────────────────────────────────────────────────── */
+
+async function loadFiles(fileList) {
+  const files = [...(fileList || [])];
+  hideError();
+
+  if (!files.length) {
+    setStatus('No files selected');
+    return;
+  }
+
+  console.log('[vizuaboy] loadFiles:', files.length, 'file(s)', files.map(f => `${f.name} (${f.type || '?'})`));
+
+  const total = files.length;
+  let okCount = 0;
+  const errors = [];
+
+  ensureAudio();
+
+  showUploadProgress(true, `0 / ${total} — preparing…`, 0, '');
+
+  for (let idx = 0; idx < total; idx++) {
+    const f = files[idx];
+    const ext = extOf(f.name);
+    const isMidi = MIDI_EXTS.includes(ext);
+    const isAudio = f.type.startsWith('audio/') || AUDIO_EXTS.includes(ext);
+
+    const basePct = (idx / total) * 100;
+    const stepPct = (1 / total) * 100;
+
+    const setStep = (sub, label, mode) => {
+      showUploadProgress(true, label, basePct + sub * stepPct, mode);
+    };
+
+    try {
+      if (isMidi) {
+        setStep(0.1, `[${idx + 1}/${total}] Reading MIDI: ${f.name}`, '');
+        await tick();
+
+        const buf = await f.arrayBuffer();
+
+        setStep(0.5, `[${idx + 1}/${total}] Parsing MIDI: ${f.name}`, '');
+        await tick();
+
+        parseMidi(buf, f.name);
+        okCount++;
+        setStep(1, `[${idx + 1}/${total}] MIDI loaded: ${f.name}`, 'done');
+        setStatus('MIDI loaded: ' + f.name + ' (' + fmtBytes(f.size) + ')');
+        await tick(120);
+        continue;
+      }
+
+      if (isAudio) {
+        setStep(0.1, `[${idx + 1}/${total}] Reading audio: ${f.name} (${fmtBytes(f.size)})`, '');
+        await tick();
+
+        const buffer = await decodeAudioFile(f);
+
+        setStep(0.7, `[${idx + 1}/${total}] Decoded: ${f.name} (${buffer.duration.toFixed(1)}s)`, '');
+        await tick();
+
+        addAudioBuffer(f.name, buffer);
+        okCount++;
+
+        setStep(1, `[${idx + 1}/${total}] Loaded: ${f.name}`, 'done');
+        setStatus('Loaded ' + f.name + ' (' + buffer.duration.toFixed(1) + 's)');
+        await tick(120);
+        continue;
+      }
+
+      // Unsupported
+      const msg = `Unsupported file "${f.name}" (${f.type || ext || 'unknown'}). Audio: WAV/MP3/M4A/OGG/FLAC/AIFF. MIDI: .mid/.midi`;
+      errors.push(msg);
+      setStep(1, `[${idx + 1}/${total}] Skipped: ${f.name}`, 'error');
+      console.warn('[vizuaboy] skipped unsupported:', f.name, f.type);
+      await tick(120);
+    } catch (err) {
+      const reason = err?.message || String(err);
+      const msg = `Failed: "${f.name}" — ${reason}`;
+      errors.push(msg);
+      console.error('[vizuaboy] error for', f.name, err);
+      setStep(1, `[${idx + 1}/${total}] FAILED: ${f.name}`, 'error');
+      await tick(220);
+    }
+  }
+
+  renderSources();
+
+  if (errors.length) {
+    showError(errors.join(' • '));
+    setStatus(`${okCount}/${total} loaded · ${errors.length} failed`);
+  } else {
+    setStatus(`${okCount}/${total} file(s) loaded`);
+  }
+
+  setTimeout(() => {
+    showUploadProgress(false);
+  }, 1200);
+}
+
+function tick(ms = 40) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
+/* ─────────────────────────────────────────────────────────────
+   BACKGROUND MEDIA LOADING
+   ───────────────────────────────────────────────────────────── */
+
+async function loadBackground(fileList) {
+  const f = (fileList || [])[0];
+  hideError();
+
+  if (!f) {
+    setStatus('No background file selected');
+    return;
+  }
+
+  const ext = extOf(f.name);
+  const isImage = f.type.startsWith('image/') || IMAGE_EXTS.includes(ext);
+  const isVideo = f.type.startsWith('video/') || VIDEO_EXTS.includes(ext);
+
+  if (!isImage && !isVideo) {
+    const msg = `Background must be an image (PNG/JPG/WEBP) or short video (MP4/WEBM). Got: ${f.name}`;
+    showError(msg);
+    setStatus('Background failed');
+    return;
+  }
+
+  try {
+    showUploadProgress(true, `Loading background: ${f.name} (${fmtBytes(f.size)})`, 30, '');
+    const media = await loadBackgroundFile(f);
+    showUploadProgress(true, `Background ready: ${f.name}`, 100, 'done');
+    $('bgMediaStatus').textContent = media.type.toUpperCase() + ' · ' + media.width + '×' + media.height;
+    setStatus('Background loaded: ' + f.name);
+    setTimeout(() => showUploadProgress(false), 900);
+  } catch (err) {
+    const reason = err?.message || String(err);
+    showError(`Background failed: "${f.name}" — ${reason}`);
+    setStatus('Background failed');
+    showUploadProgress(false);
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   SOURCE LIST + DRIVER SELECT
+   ───────────────────────────────────────────────────────────── */
 
 function renderSources() {
   const el = $('tracks');
@@ -60,8 +240,13 @@ function renderSources() {
       cb.onchange = () => { setSourceMuted(s.id, !cb.checked); renderDriverSelect(); };
 
       const name = document.createElement('span');
+      name.className = 'src-name';
       name.textContent = s.name;
-      name.title = s.name;
+      name.title = s.name + ' · ' + s.buffer.duration.toFixed(1) + 's';
+
+      const badge = document.createElement('span');
+      badge.className = 'badge ok';
+      badge.textContent = s.buffer.duration.toFixed(1) + 's';
 
       const vol = document.createElement('input');
       vol.type = 'range';
@@ -75,7 +260,7 @@ function renderSources() {
       rm.title = 'Remove';
       rm.onclick = () => { removeSource(s.id); renderSources(); renderDriverSelect(); };
 
-      row.append(cb, name, vol, rm);
+      row.append(cb, name, badge, vol, rm);
       el.append(row);
     }
   }
@@ -107,43 +292,40 @@ function renderDriverSelect() {
   state.driverId = sel.value;
 }
 
-async function loadFiles(files) {
-  for (const f of files) {
-    const ext = f.name.toLowerCase().split('.').pop();
-    if (ext === 'mid' || ext === 'midi') {
-      try {
-        parseMidi(await f.arrayBuffer(), f.name);
-        setStatus('MIDI loaded: ' + f.name);
-      } catch (err) {
-        setStatus('MIDI import failed: ' + err.message);
-      }
-      continue;
-    }
+/* ─────────────────────────────────────────────────────────────
+   COLOR SYNC
+   ───────────────────────────────────────────────────────────── */
 
-    if (!f.type.startsWith('audio/') && !['wav', 'aif', 'aiff', 'mp3', 'm4a', 'ogg'].includes(ext)) continue;
+function syncColorInputs() {
+  $('bg').value = state.bg;
+  $('accent').value = state.primary;
+  $('accent2').value = state.secondary;
+  $('grid').value = state.grid;
 
-    try {
-      const buffer = await decodeAudioFile(f);
-      addAudioBuffer(f.name, buffer);
-      setStatus('Loaded ' + f.name);
-    } catch {
-      setStatus('Could not decode ' + f.name + ' — try WAV or AIFF');
-    }
-  }
-  renderSources();
+  document.documentElement.style.setProperty('--bg', state.bg);
+  document.documentElement.style.setProperty('--accent', state.primary);
+  document.documentElement.style.setProperty('--accent2', state.secondary);
+  document.documentElement.style.setProperty('--grid', state.grid);
 }
 
-async function loadBackground(files) {
-  const f = files[0];
-  if (!f) return;
-  try {
-    const media = await loadBackgroundFile(f);
-    $('bgMediaStatus').textContent = media.type.toUpperCase();
-    setStatus('Background loaded: ' + f.name);
-  } catch (err) {
-    setStatus('Background error: ' + err.message);
-  }
+function syncPaletteSwatch(name) {
+  document.querySelectorAll('.swatch').forEach(x => {
+    x.classList.toggle('active', x.dataset.p === name);
+  });
 }
+
+function applyPalette(name) {
+  const p = PALETTES[name];
+  if (!p) return;
+  [state.bg, state.primary, state.secondary, state.grid] = p;
+  state.paletteName = name;
+  syncColorInputs();
+  syncPaletteSwatch(name);
+}
+
+/* ─────────────────────────────────────────────────────────────
+   UI BINDINGS
+   ───────────────────────────────────────────────────────────── */
 
 export function bindUI() {
   // Transport
@@ -151,11 +333,18 @@ export function bindUI() {
     if (state.playing) {
       stop(false);
       $('play').textContent = '▶ PLAY';
-    } else if (play()) {
-      $('play').textContent = 'Ⅱ PAUSE';
-      setStatus('Playing · ' + state.sources.filter(s => s.kind === 'audio').length + ' source(s)');
     } else {
-      setStatus('Load audio first');
+      try {
+        if (play()) {
+          $('play').textContent = 'Ⅱ PAUSE';
+          setStatus('Playing · ' + state.sources.filter(s => s.kind === 'audio').length + ' source(s)');
+        } else {
+          showError('No audio loaded. Drop a WAV, MP3 or M4A first.');
+          setStatus('Load audio first');
+        }
+      } catch (err) {
+        showError('Playback failed: ' + (err.message || err));
+      }
     }
   };
 
@@ -164,29 +353,56 @@ export function bindUI() {
     $('play').textContent = '▶ PLAY';
   };
 
-  // Audio files
-  $('files').onchange = e => loadFiles([...e.target.files]);
+  // Error banner close
+  $('errorBannerClose').onclick = hideError;
+
+  // ── AUDIO file input ─────────────────────────────────────
+  const fileInput = $('files');
+  fileInput.addEventListener('change', e => {
+    const files = [...e.target.files];
+    console.log('[vizuaboy] audio input change:', files.length, 'file(s)');
+    loadFiles(files);
+    e.target.value = '';
+  });
 
   const drop = $('drop');
-  drop.ondragover = e => { e.preventDefault(); drop.classList.add('drag'); };
-  drop.ondragleave = () => drop.classList.remove('drag');
-  drop.ondrop = e => {
+  drop.addEventListener('click', e => {
+    if (e.target !== fileInput) fileInput.click();
+  });
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('drag'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+  drop.addEventListener('drop', e => {
     e.preventDefault();
     drop.classList.remove('drag');
+    console.log('[vizuaboy] audio drop:', e.dataTransfer.files.length, 'file(s)');
     loadFiles([...e.dataTransfer.files]);
-  };
+  });
 
-  // Background media
-  $('bgFiles').onchange = e => loadBackground([...e.target.files]);
+  $('pickAudio').onclick = () => fileInput.click();
+
+  // ── BACKGROUND media input ───────────────────────────────
+  const bgInput = $('bgFiles');
+  bgInput.addEventListener('change', e => {
+    const files = [...e.target.files];
+    console.log('[vizuaboy] bg input change:', files.length, 'file(s)');
+    loadBackground(files);
+    e.target.value = '';
+  });
 
   const bgDrop = $('bgDrop');
-  bgDrop.ondragover = e => { e.preventDefault(); bgDrop.classList.add('drag'); };
-  bgDrop.ondragleave = () => bgDrop.classList.remove('drag');
-  bgDrop.ondrop = e => {
+  bgDrop.addEventListener('click', e => {
+    if (e.target !== bgInput) bgInput.click();
+  });
+  bgDrop.addEventListener('dragover', e => { e.preventDefault(); bgDrop.classList.add('drag'); });
+  bgDrop.addEventListener('dragleave', () => bgDrop.classList.remove('drag'));
+  bgDrop.addEventListener('drop', e => {
     e.preventDefault();
     bgDrop.classList.remove('drag');
+    console.log('[vizuaboy] bg drop:', e.dataTransfer.files.length, 'file(s)');
     loadBackground([...e.dataTransfer.files]);
-  };
+  });
+
+  $('pickBg').onclick = () => bgInput.click();
 
   $('clearBg').onclick = () => {
     clearBackground();
@@ -288,7 +504,7 @@ export function bindUI() {
 
   $('export').onclick = exportBundle;
 
-  // initial UI sync
+  // Initial sync
   syncColorInputs();
   renderSources();
 }
