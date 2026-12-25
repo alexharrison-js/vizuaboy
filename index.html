@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101116">
+<title>Vizuaboy — SEQUENCE / VISUAL</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header>
+  <div>
+    <div class="logo">SEQUENCE<i> / </i>VISUAL</div>
+    <div class="tag">AUDIO-REACTIVE VISUALS · BACKGROUND DISTORTION · LOCAL PROCESSING</div>
+  </div>
+  <div style="display:flex;gap:7px">
+    <button id="play">▶ PLAY</button>
+    <button id="stop">■ STOP</button>
+  </div>
+</header>
+
+<main>
+  <section class="stage">
+    <div class="preview">
+      <canvas id="visual" width="1920" height="1080"></canvas>
+      <div class="overlay">
+        <div>
+          <b id="titleOverlay">SEQUENCE / VISUAL</b>
+          <div class="small" id="subOverlay">NO SESSION LOADED</div>
+        </div>
+        <div class="right">
+          <span id="clock">00:00</span><br>
+          <span id="bpmLabel">AUDIO REACTIVE</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="transport">
+      <button class="hot" id="export">⬇ EXPORT VIDEO + AUDIO</button>
+      <button id="snapshot">▧ PNG FRAME</button>
+      <button id="fullscreen">⛶ FULLSCREEN</button>
+      <span class="time" id="status">Load audio to begin</span>
+    </div>
+    <progress id="progress"></progress>
+
+    <div class="panel">
+      <div class="ph"><span>SESSION SOURCES</span><span id="sourceCount">0 FILES</span></div>
+      <div class="pb">
+        <label class="filezone" id="drop">
+          <strong>＋ Drop audio, stems or MIDI here</strong>
+          WAV · AIFF · MP3 · M4A · OGG · MIDI<br>
+          <span class="small">Multiple files supported · files stay on your device</span>
+          <input id="files" type="file" multiple accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.mid,.midi">
+        </label>
+        <div id="tracks" style="margin-top:8px"><div class="small">No audio tracks loaded yet.</div></div>
+        <div class="midi-info" id="midiInfo" style="margin-top:8px">
+          MIDI is optional. Importing a .mid file adds note activity as an additional visual driver; audio remains the primary input.
+        </div>
+        <div class="field" style="margin-top:10px">
+          <label>VISUAL DRIVER</label>
+          <select id="driverSelect" style="width:100%"><option value="mix">Combined mix</option></select>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ph"><span>BACKGROUND MEDIA / DISTORTION</span><span id="bgMediaStatus" class="muted">NONE</span></div>
+      <div class="pb">
+        <label class="filezone" id="bgDrop">
+          <strong>＋ Drop an image or short video as background</strong>
+          PNG · JPG · WEBP · MP4 · WEBM · MOV<br>
+          <span class="small">The visualizer warps and reacts to your background in real time</span>
+          <input id="bgFiles" type="file" accept="image/*,video/*">
+        </label>
+        <div class="field" style="margin-top:10px">
+          <label>DISTORTION MODE</label>
+          <select id="bgDistortMode" style="width:100%">
+            <option value="chromatic">Chromatic / Prism Warp</option>
+            <option value="ripple">Audio Ripple / Melt</option>
+            <option value="slices" selected>Glitch Slice Displacement</option>
+            <option value="pixelsort">Pixel Sort / Shards</option>
+            <option value="dissolve">Particle Dissolve</option>
+            <option value="feedback">Feedback Echo / Trail</option>
+            <option value="y2k">Y2K CRT Distortion</option>
+          </select>
+        </div>
+        <div class="field"><label>BACKGROUND OPACITY <b id="bgOpacityVal">85%</b></label><input id="bgOpacity" type="range" min="0" max="100" value="85"></div>
+        <div class="field"><label>DISTORTION AMOUNT <b id="bgDistortVal">70%</b></label><input id="bgDistort" type="range" min="0" max="100" value="70"></div>
+        <button id="clearBg" style="width:100%">REMOVE BACKGROUND</button>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="panel">
+      <div class="ph">01 / VISUAL ENGINE <span class="muted">MODE</span></div>
+      <div class="pb">
+        <div class="modes" id="modes">
+          <button data-mode="dashboard" class="active">DASHBOARD</button>
+          <button data-mode="terrain">3D TERRAIN</button>
+          <button data-mode="orbit">ORBIT / SCOPE</button>
+          <button data-mode="bars">SPECTRAL BARS</button>
+          <button data-mode="particles">PARTICLES</button>
+          <button data-mode="y2k">Y2K MATRIX</button>
+          <button data-mode="chromatic">CHROMATIC PRISM</button>
+          <button data-mode="pointcloud">POINT CLOUD</button>
+          <button data-mode="glitch">GLITCH MOSAIC</button>
+          <button data-mode="hybrid">HYBRID</button>
+          <button data-mode="minimal">MINIMAL</button>
+        </div>
+        <div class="field" style="margin-top:15px"><label>REACTIVITY <b id="reactVal">75%</b></label><input id="react" type="range" min="0" max="150" value="75"></div>
+        <div class="field"><label>MOTION / SPEED <b id="speedVal">50%</b></label><input id="speed" type="range" min="0" max="100" value="50"></div>
+        <div class="field"><label>DETAIL / DENSITY <b id="detailVal">65%</b></label><input id="detail" type="range" min="10" max="100" value="65"></div>
+        <div class="field"><label>DEPTH / PERSPECTIVE <b id="depthVal">65%</b></label><input id="depth" type="range" min="0" max="100" value="65"></div>
+        <label class="check"><input type="checkbox" id="glow" checked> Bloom / glow</label>
+        <label class="check"><input type="checkbox" id="labels" checked> Minimal typography overlay</label>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ph">02 / COLOR LAB <span class="muted">PALETTE</span></div>
+      <div class="pb">
+        <div class="palette" id="presets">
+          <button class="swatch active" title="Ember" data-p="ember" style="background:linear-gradient(90deg,#101116 50%,#ff6047 50%)"></button>
+          <button class="swatch" title="Acid" data-p="acid" style="background:linear-gradient(90deg,#10170f 50%,#c7f36b 50%)"></button>
+          <button class="swatch" title="Ice" data-p="ice" style="background:linear-gradient(90deg,#0b1520 50%,#68d8ff 50%)"></button>
+          <button class="swatch" title="Ultraviolet" data-p="uv" style="background:linear-gradient(90deg,#151020 50%,#b28cff 50%)"></button>
+          <button class="swatch" title="Y2K" data-p="y2k" style="background:linear-gradient(90deg,#090411 50%,#00ffc8 50%)"></button>
+          <button class="swatch" title="Mono" data-p="mono" style="background:linear-gradient(90deg,#101010 50%,#eeeeee 50%)"></button>
+        </div>
+        <div class="two" style="margin-top:13px">
+          <div class="field"><label>BACKGROUND</label><input type="color" id="bg" value="#101116"></div>
+          <div class="field"><label>PRIMARY</label><input type="color" id="accent" value="#ff6047"></div>
+          <div class="field"><label>SECONDARY</label><input type="color" id="accent2" value="#b8f36b"></div>
+          <div class="field"><label>LINES / GRID</label><input type="color" id="grid" value="#30333d"></div>
+        </div>
+        <div class="field"><label>COLOR MIX <b id="mixVal">45%</b></label><input id="mix" type="range" min="0" max="100" value="45"></div>
+        <div class="field"><label>GLOW STRENGTH <b id="glowVal">45%</b></label><input id="glowAmt" type="range" min="0" max="100" value="45"></div>
+        <button id="random" style="width:100%">✳ GENERATE PALETTE</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ph">03 / EXPORT SETTINGS</div>
+      <div class="pb">
+        <div class="field"><label>VIDEO FORMAT</label>
+          <select id="aspect" style="width:100%">
+            <option value="16:9">16:9 · YouTube</option>
+            <option value="9:16">9:16 · Reels / TikTok</option>
+            <option value="1:1">1:1 · Square</option>
+          </select>
+        </div>
+        <div class="field"><label>QUALITY</label>
+          <select id="quality" style="width:100%">
+            <option value="8">High · 8 Mbps</option>
+            <option value="5" selected>Standard · 5 Mbps</option>
+            <option value="2">Compact · 2 Mbps</option>
+          </select>
+        </div>
+        <div class="field"><label>FRAME RATE</label>
+          <select id="fps" style="width:100%">
+            <option value="24">24 fps</option>
+            <option value="30" selected>30 fps</option>
+            <option value="60">60 fps</option>
+          </select>
+        </div>
+        <div class="field"><label>VISUAL TITLE</label><input id="title" type="text" value="SEQUENCE / VISUAL"></div>
+        <label class="check"><input type="checkbox" id="includeAudio" checked> Embed audio in video</label>
+        <label class="check"><input type="checkbox" id="separateAudio" checked> Include separate WAV mix</label>
+        <div class="small">Export creates a ZIP containing the video and (optionally) a WAV mix. Video is WebM for broad browser support.</div>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<div class="foot">
+  Designed for exported MPC One audio: stereo mixdowns, individual stems, exploded track exports, and optional MIDI.
+  This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
