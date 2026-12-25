@@ -5,9 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./styles.css?v=3">
 </head>
 <body>
+<div id="boot-diag" style="display:none;position:sticky;top:0;z-index:9999;padding:10px 14px;background:#2a0f12;color:#ffb3b3;border-bottom:2px solid #ff6b6b;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word"></div>
+
 <header>
   <div>
     <div class="logo">SEQUENCE<i> / </i>VISUAL</div>
@@ -43,13 +45,11 @@
     </div>
     <progress id="progress"></progress>
 
-    <!-- GLOBAL UPLOAD PROGRESS -->
     <div id="uploadProgressWrap" class="upload-progress-wrap" style="display:none">
       <div class="upload-progress-bar"><div id="uploadProgressFill" class="upload-progress-fill"></div></div>
       <div id="uploadProgressLabel" class="upload-progress-label">Preparing…</div>
     </div>
 
-    <!-- GLOBAL ERROR BANNER -->
     <div id="errorBanner" class="error-banner" style="display:none">
       <span id="errorBannerText"></span>
       <button id="errorBannerClose" title="Dismiss">✕</button>
@@ -58,7 +58,6 @@
     <div class="panel">
       <div class="ph"><span>SESSION SOURCES</span><span id="sourceCount">0 FILES</span></div>
       <div class="pb">
-        <!-- iOS-SAFE FILE PICKER: the input covers the whole dropzone -->
         <div class="filezone picker-wrap" id="drop">
           <strong>＋ Tap or drop audio, stems or MIDI here</strong>
           WAV · AIFF · MP3 · M4A · OGG · FLAC · AAC · MIDI<br>
@@ -81,7 +80,6 @@
     <div class="panel">
       <div class="ph"><span>BACKGROUND MEDIA / DISTORTION</span><span id="bgMediaStatus" class="muted">NONE</span></div>
       <div class="pb">
-        <!-- iOS-SAFE FILE PICKER -->
         <div class="filezone picker-wrap" id="bgDrop">
           <strong>＋ Tap or drop an image or short video as background</strong>
           PNG · JPG · WEBP · MP4 · WEBM · MOV<br>
@@ -195,6 +193,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/main.js?v=3"></script>
 </body>
 </html>
