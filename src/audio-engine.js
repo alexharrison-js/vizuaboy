@@ -28,40 +28,68 @@ export function getContext() { return ctx; }
 export function getOutputStream() { return dest ? dest.stream : null; }
 
 /**
- * Universal audio decode:
- *  - resumes suspended context (Safari/Chrome autoplay policy)
- *  - tries decodeAudioData via Promise + callback fallback (older Safari)
- *  - supports any audio the browser can decode (WAV/MP3/M4A/OGG/FLAC/AIFF/AAC/Opus/WebM)
+ * Decode an ArrayBuffer that's already in memory.
+ * This is what ui.js calls after reading the file with progress.
+ * Wraps decodeAudioData with better error messages for large files.
  */
-export async function decodeAudioAny(file) {
+export async function decodeAudioFromArrayBuffer(arrayBuffer) {
   ensureAudio();
 
   if (ctx.state === 'suspended') {
     try { await ctx.resume(); } catch {}
   }
 
-  const arrayBuffer = await file.arrayBuffer();
+  // WebKit requires the buffer NOT be a SharedArrayBuffer and be transferable.
+  // Slice to a plain copy to be safe — this is a no-op for a regular ArrayBuffer
+  // but avoids "detached buffer" issues after previous decode attempts.
+  const copy = arrayBuffer.slice(0);
 
-  try {
-    return await new Promise((resolve, reject) => {
-      try {
-        const p = ctx.decodeAudioData(arrayBuffer.slice(0), resolve, reject);
-        if (p && typeof p.then === 'function') p.then(resolve, reject);
-      } catch (e) {
-        reject(e);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+
+    // Some iOS versions fire neither resolve nor reject for very large files.
+    // We add a very long safety timer (120s) that gives a clear error if hung.
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(Error(
+          'decode timed out after 120 seconds. ' +
+          'The file may be too large for this device — try a smaller WAV or convert to MP3.'
+        ));
       }
-    });
-  } catch (primaryErr) {
-    throw Error(
-      'Browser could not decode this file (' +
-      (primaryErr.message || 'unknown codec') +
-      '). Try WAV, MP3, or M4A.'
-    );
-  }
+    }, 120000);
+
+    const done = buf => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(buf);
+    };
+    const fail = err => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err instanceof Error ? err : Error(String(err || 'decode failed')));
+    };
+
+    try {
+      // Try the Promise-returning form first (modern browsers)
+      const p = ctx.decodeAudioData(copy, done, fail);
+      if (p && typeof p.then === 'function') {
+        p.then(done, fail);
+      }
+    } catch (err) {
+      fail(err);
+    }
+  });
 }
 
+/**
+ * Legacy: decode directly from a File. Used by export if needed.
+ */
 export async function decodeAudioFile(file) {
-  return decodeAudioAny(file);
+  const ab = await file.arrayBuffer();
+  return decodeAudioFromArrayBuffer(ab);
 }
 
 export function addAudioBuffer(name, buffer) {
