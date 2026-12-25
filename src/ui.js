@@ -405,15 +405,19 @@ export function bindUI() {
   const errClose = $('errorBannerClose');
   if (errClose) errClose.onclick = hideError;
 
-  // ── AUDIO file input ─────────────────────────────────────
-  // Label[for="files"] opens the picker natively — no JS .click() here.
+  // ── AUDIO file input (input itself covers the dropzone — iOS-safe) ──
   const fileInput = $('files');
   if (fileInput) {
     fileInput.addEventListener('change', e => {
       const files = [...e.target.files];
       console.log('[vizuaboy] audio input change:', files.length, 'file(s)');
+      showUploadProgress(true, `Selected ${files.length} file(s) — reading…`, 2, '');
       loadFiles(files);
       e.target.value = '';
+    });
+    fileInput.addEventListener('cancel', () => {
+      showUploadProgress(false);
+      setStatus('No files selected');
     });
   }
 
@@ -432,15 +436,19 @@ export function bindUI() {
     });
   }
 
-  // ── BACKGROUND media input ───────────────────────────────
-  // Label[for="bgFiles"] opens the picker natively — no JS .click() here.
+  // ── BACKGROUND media input (input itself covers the dropzone — iOS-safe) ──
   const bgInput = $('bgFiles');
   if (bgInput) {
     bgInput.addEventListener('change', e => {
       const files = [...e.target.files];
       console.log('[vizuaboy] bg input change:', files.length, 'file(s)');
+      showUploadProgress(true, `Selected background — reading…`, 2, '');
       loadBackground(files);
       e.target.value = '';
+    });
+    bgInput.addEventListener('cancel', () => {
+      showUploadProgress(false);
+      setStatus('No background selected');
     });
   }
 
