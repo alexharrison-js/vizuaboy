@@ -43,15 +43,28 @@
     </div>
     <progress id="progress"></progress>
 
+    <!-- GLOBAL UPLOAD PROGRESS -->
+    <div id="uploadProgressWrap" class="upload-progress-wrap" style="display:none">
+      <div class="upload-progress-bar"><div id="uploadProgressFill" class="upload-progress-fill"></div></div>
+      <div id="uploadProgressLabel" class="upload-progress-label">Preparing…</div>
+    </div>
+
+    <!-- GLOBAL ERROR BANNER -->
+    <div id="errorBanner" class="error-banner" style="display:none">
+      <span id="errorBannerText"></span>
+      <button id="errorBannerClose" title="Dismiss">✕</button>
+    </div>
+
     <div class="panel">
       <div class="ph"><span>SESSION SOURCES</span><span id="sourceCount">0 FILES</span></div>
       <div class="pb">
-        <label class="filezone" id="drop">
+        <div class="filezone" id="drop">
           <strong>＋ Drop audio, stems or MIDI here</strong>
-          WAV · AIFF · MP3 · M4A · OGG · MIDI<br>
+          WAV · AIFF · MP3 · M4A · OGG · FLAC · AAC · MIDI<br>
           <span class="small">Multiple files supported · files stay on your device</span>
-          <input id="files" type="file" multiple accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.mid,.midi">
-        </label>
+          <input id="files" type="file" multiple accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.mid,.midi">
+        </div>
+        <button id="pickAudio" class="btn-wide" style="margin-top:8px">SELECT AUDIO / MIDI FILES</button>
         <div id="tracks" style="margin-top:8px"><div class="small">No audio tracks loaded yet.</div></div>
         <div class="midi-info" id="midiInfo" style="margin-top:8px">
           MIDI is optional. Importing a .mid file adds note activity as an additional visual driver; audio remains the primary input.
@@ -66,12 +79,13 @@
     <div class="panel">
       <div class="ph"><span>BACKGROUND MEDIA / DISTORTION</span><span id="bgMediaStatus" class="muted">NONE</span></div>
       <div class="pb">
-        <label class="filezone" id="bgDrop">
+        <div class="filezone" id="bgDrop">
           <strong>＋ Drop an image or short video as background</strong>
           PNG · JPG · WEBP · MP4 · WEBM · MOV<br>
           <span class="small">The visualizer warps and reacts to your background in real time</span>
           <input id="bgFiles" type="file" accept="image/*,video/*">
-        </label>
+        </div>
+        <button id="pickBg" class="btn-wide" style="margin-top:8px">SELECT BACKGROUND IMAGE / VIDEO</button>
         <div class="field" style="margin-top:10px">
           <label>DISTORTION MODE</label>
           <select id="bgDistortMode" style="width:100%">
@@ -86,7 +100,7 @@
         </div>
         <div class="field"><label>BACKGROUND OPACITY <b id="bgOpacityVal">85%</b></label><input id="bgOpacity" type="range" min="0" max="100" value="85"></div>
         <div class="field"><label>DISTORTION AMOUNT <b id="bgDistortVal">70%</b></label><input id="bgDistort" type="range" min="0" max="100" value="70"></div>
-        <button id="clearBg" style="width:100%">REMOVE BACKGROUND</button>
+        <button id="clearBg" class="btn-wide">REMOVE BACKGROUND</button>
       </div>
     </div>
   </section>
@@ -136,7 +150,7 @@
         </div>
         <div class="field"><label>COLOR MIX <b id="mixVal">45%</b></label><input id="mix" type="range" min="0" max="100" value="45"></div>
         <div class="field"><label>GLOW STRENGTH <b id="glowVal">45%</b></label><input id="glowAmt" type="range" min="0" max="100" value="45"></div>
-        <button id="random" style="width:100%">✳ GENERATE PALETTE</button>
+        <button id="random" class="btn-wide">✳ GENERATE PALETTE</button>
       </div>
     </div>
 
