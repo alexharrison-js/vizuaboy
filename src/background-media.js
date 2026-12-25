@@ -24,33 +24,60 @@ export function loadBackgroundFile(file) {
     if (type === 'image') {
       const img = new Image();
       img.onload = () => {
-        state.bgMedia = { type: 'image', el: img, url, width: img.naturalWidth, height: img.naturalHeight };
+        if (!img.naturalWidth || !img.naturalHeight) {
+          reject(Error('Image loaded but has no dimensions (corrupt file?)'));
+          return;
+        }
+        state.bgMedia = {
+          type: 'image', el: img, url,
+          width: img.naturalWidth, height: img.naturalHeight,
+        };
         resolve(state.bgMedia);
       };
-      img.onerror = () => reject(Error('Could not load image'));
+      img.onerror = () => reject(Error('Could not load image — unsupported format or corrupt file'));
       img.src = url;
     } else {
       if (videoEl) {
         try { videoEl.pause(); } catch {}
         videoEl.remove();
+        videoEl = null;
       }
       videoEl = document.createElement('video');
-      videoEl.src = url;
-      videoEl.loop = true;
+      videoEl.setAttribute('playsinline', '');
+      videoEl.setAttribute('webkit-playsinline', '');
+      videoEl.setAttribute('muted', '');
       videoEl.muted = true;
+      videoEl.loop = true;
       videoEl.playsInline = true;
+      videoEl.preload = 'auto';
       videoEl.crossOrigin = 'anonymous';
+
+      const timeout = setTimeout(() => {
+        reject(Error('Video load timed out — codec may be unsupported (try MP4 H.264 or WebM)'));
+      }, 15000);
+
       videoEl.onloadeddata = () => {
+        clearTimeout(timeout);
         state.bgMedia = {
-          type: 'video',
-          el: videoEl,
-          url,
-          width: videoEl.videoWidth,
-          height: videoEl.videoHeight,
+          type: 'video', el: videoEl, url,
+          width: videoEl.videoWidth, height: videoEl.videoHeight,
         };
         resolve(state.bgMedia);
       };
-      videoEl.onerror = () => reject(Error('Could not load video'));
+      videoEl.onerror = () => {
+        clearTimeout(timeout);
+        const code = videoEl.error?.code;
+        const map = {
+          1: 'aborted',
+          2: 'network error',
+          3: 'decode error (unsupported codec — try MP4 H.264)',
+          4: 'format not supported by this browser',
+        };
+        reject(Error('Video failed: ' + (map[code] || 'unknown error')));
+      };
+
+      videoEl.src = url;
+      videoEl.load();
     }
   });
 }
@@ -67,8 +94,9 @@ export function syncBackgroundPlayback(playing, time) {
   const v = state.bgMedia.el;
   if (playing) {
     if (v.paused) v.play().catch(() => {});
-    if (Math.abs(v.currentTime - (time % Math.max(0.1, v.duration || 1))) > 0.25) {
-      try { v.currentTime = time % (v.duration || 1); } catch {}
+    const dur = v.duration || 1;
+    if (Math.abs(v.currentTime - (time % dur)) > 0.25) {
+      try { v.currentTime = time % dur; } catch {}
     }
   } else if (!v.paused) {
     v.pause();
@@ -79,15 +107,11 @@ function coverFit(ctx, src, sw, sh, dw, dh) {
   const sr = sw / sh, dr = dw / dh;
   let cw, ch, cx, cy;
   if (sr > dr) {
-    ch = sh;
-    cw = sh * dr;
-    cx = (sw - cw) / 2;
-    cy = 0;
+    ch = sh; cw = sh * dr;
+    cx = (sw - cw) / 2; cy = 0;
   } else {
-    cw = sw;
-    ch = sw / dr;
-    cx = 0;
-    cy = (sh - ch) / 2;
+    cw = sw; ch = sw / dr;
+    cx = 0; cy = (sh - ch) / 2;
   }
   ctx.drawImage(src, cx, cy, cw, ch, 0, 0, dw, dh);
 }
@@ -98,7 +122,6 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
 
   ensureMediaCanvases();
 
-  // Downsample for performance and glitch texture (640-wide working buffer)
   const pw = 640;
   const ph = Math.round(pw * h / w);
   if (frameCanvas.width !== pw || frameCanvas.height !== ph) {
@@ -112,11 +135,9 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
   const sh = media.type === 'video' ? el.videoHeight : el.naturalHeight;
   if (!sw || !sh) return false;
 
-  // 1. draw source into working frame
   frameCtx.clearRect(0, 0, pw, ph);
   coverFit(frameCtx, el, sw, sh, pw, ph);
 
-  // 2. apply selected distortion into effectCanvas
   const mode = state.bgDistortMode;
   const amt = state.bgDistort;
   const react = state.reactivity / 0.75;
@@ -128,7 +149,6 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
   effectCtx.clearRect(0, 0, pw, ph);
 
   if (mode === 'chromatic') {
-    // RGB split + wave warp (Chromatic Prism reference)
     const shift = Math.round((3 + rms * 26) * amt * react);
     effectCtx.globalCompositeOperation = 'lighter';
     effectCtx.globalAlpha = 0.55;
@@ -141,15 +161,11 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
     effectCtx.globalAlpha = 0.85;
     effectCtx.drawImage(frameCanvas, 0, 0);
 
-    // horizontal ripple waves driven by low end
     const strips = 28;
     const sh2 = ph / strips;
     for (let i = 0; i < strips; i++) {
       const wave = Math.sin(i * 0.6 + t * 3) * (4 + low * 34 * amt * react);
-      effectCtx.drawImage(
-        frameCanvas, 0, i * sh2, pw, sh2,
-        wave, i * sh2, pw, sh2
-      );
+      effectCtx.drawImage(frameCanvas, 0, i * sh2, pw, sh2, wave, i * sh2, pw, sh2);
     }
   } else if (mode === 'ripple') {
     const strips = 60;
@@ -158,25 +174,17 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
       const band = analysis ? analysis.bins[Math.floor(i / strips * 255)] : 0;
       const dx = Math.sin(i * 0.35 + t * 4) * (band * 70 * amt * react);
       const dy = Math.cos(i * 0.22 + t * 2.5) * (band * 24 * amt * react);
-      effectCtx.drawImage(
-        frameCanvas, 0, i * sh2, pw, sh2,
-        dx, i * sh2 + dy, pw, sh2 * 1.04
-      );
+      effectCtx.drawImage(frameCanvas, 0, i * sh2, pw, sh2, dx, i * sh2 + dy, pw, sh2 * 1.04);
     }
   } else if (mode === 'slices') {
-    // Glitch Mosaic / slice displacement
     effectCtx.drawImage(frameCanvas, 0, 0);
     const slices = Math.round(12 + amt * 40);
     for (let i = 0; i < slices; i++) {
       const y = Math.random() * ph;
       const sh2 = 4 + Math.random() * 34;
       const dx = (Math.random() - 0.5) * 180 * amt * (0.35 + rms * 2.2);
-      effectCtx.drawImage(
-        frameCanvas, 0, y, pw, sh2,
-        dx, y, pw, sh2
-      );
+      effectCtx.drawImage(frameCanvas, 0, y, pw, sh2, dx, y, pw, sh2);
     }
-    // block glitch shards
     const blocks = Math.round(amt * 26 * (0.4 + high * 3));
     for (let i = 0; i < blocks; i++) {
       const bw = 20 + Math.random() * 140;
@@ -187,12 +195,10 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
       effectCtx.drawImage(frameCanvas, sx, sy, bw, bh, dx, sy, bw, bh);
     }
     if (lane.hat > 0.2) {
-      // scanlines
       effectCtx.fillStyle = 'rgba(0,0,0,0.35)';
       for (let y = 0; y < ph; y += 4) effectCtx.fillRect(0, y, pw, 1);
     }
   } else if (mode === 'pixelsort') {
-    // Horizontal pixel sorting approximation using narrow strip sampling
     const rows = Math.round(80 + amt * 160);
     const rowH = ph / rows;
     for (let r = 0; r < rows; r++) {
@@ -208,14 +214,12 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
         effectCtx.globalAlpha = 1;
       }
     }
-    // vertical shards
     for (let i = 0; i < amt * 40; i++) {
       const x = Math.random() * pw;
       const ww = 2 + Math.random() * 14;
       effectCtx.drawImage(frameCanvas, x, 0, ww, ph, x + (Math.random() - 0.5) * 60, 0, ww, ph);
     }
   } else if (mode === 'dissolve') {
-    // Particles / point-cloud dissolve (Point Cloud reference)
     effectCtx.drawImage(frameCanvas, 0, 0);
     const count = Math.round(400 + amt * 1400);
     for (let i = 0; i < count; i++) {
@@ -232,7 +236,6 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
     }
     effectCtx.globalAlpha = 1;
   } else if (mode === 'feedback') {
-    // Feedback echo / trail
     feedbackCtx.globalCompositeOperation = 'source-over';
     feedbackCtx.fillStyle = 'rgba(0,0,0,0.12)';
     feedbackCtx.fillRect(0, 0, pw, ph);
@@ -249,7 +252,6 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
     effectCtx.globalCompositeOperation = 'source-over';
     effectCtx.globalAlpha = 1;
   } else if (mode === 'y2k') {
-    // CRT bloom + RGB offset + vignette + scanlines
     effectCtx.fillStyle = '#07030e';
     effectCtx.fillRect(0, 0, pw, ph);
     effectCtx.globalAlpha = 0.75;
@@ -265,7 +267,6 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
     effectCtx.fillStyle = 'rgba(0,255,200,0.06)';
     for (let y = 0; y < ph; y += 3) effectCtx.fillRect(0, y, pw, 1);
 
-    // chromatic glitch bands on snare/hat
     if ((lane.snare || 0) > 0.25 || (lane.hat || 0) > 0.35) {
       for (let i = 0; i < 12; i++) {
         const y = Math.random() * ph;
@@ -275,7 +276,6 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
     }
   }
 
-  // 3. composite into main canvas
   g.save();
   g.globalAlpha = state.bgOpacity;
   g.drawImage(effectCanvas, 0, 0, w, h);
