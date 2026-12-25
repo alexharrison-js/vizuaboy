@@ -76,6 +76,10 @@ export function getBpm() {
   return 120;
 }
 
+export function hasMidi() {
+  return state.sources.some(s => s.kind === 'midi');
+}
+
 export function soundingNotes(t) {
   const out = new Set();
   for (const s of state.sources) {
@@ -96,4 +100,13 @@ export function notesInWindow(tStart, tEnd) {
     }
   }
   return out;
+}
+
+export function midiDuration() {
+  let max = 0;
+  for (const s of state.sources) {
+    if (s.kind !== 'midi') continue;
+    for (const n of s.midi) max = Math.max(max, n.start + n.duration);
+  }
+  return max;
 }
