@@ -11,6 +11,7 @@ button,.filebtn,select{font:inherit;color:var(--ink);background:#22252e;border:1
 button:hover,.filebtn:hover{border-color:var(--accent)}
 button.hot{background:var(--accent);border-color:var(--accent);color:#171717;font-weight:bold}
 button:disabled{opacity:.4;cursor:not-allowed}
+.btn-wide{width:100%;margin-top:6px;font-size:11px;letter-spacing:.08em}
 
 main{max-width:1500px;margin:auto;padding:16px;display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:14px}
 .stage{min-width:0}
@@ -62,6 +63,26 @@ input[type=text]{width:100%;background:#11131a;border:1px solid var(--line);colo
 .midi-info{font-size:10px;color:var(--muted);line-height:1.6}
 .foot{max-width:1500px;margin:auto;padding:0 16px 22px;color:var(--muted);font-size:10px}
 progress{width:100%;height:5px;accent-color:var(--accent);display:none}
+
+/* ── Upload progress ───────────────────────────────────────── */
+.upload-progress-wrap{margin:6px 0 10px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:5px}
+.upload-progress-bar{width:100%;height:8px;background:#0d0e14;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.upload-progress-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .12s ease-out;animation:pulseGlow 1.2s ease-in-out infinite}
+.upload-progress-label{margin-top:6px;font-size:11px;color:var(--muted);letter-spacing:.06em}
+.upload-progress-label.error{color:#ff6b6b}
+.upload-progress-label.done{color:var(--accent2)}
+@keyframes pulseGlow{0%,100%{filter:brightness(1)}50%{filter:brightness(1.35)}}
+
+/* ── Error banner ──────────────────────────────────────────── */
+.error-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0 10px;padding:10px 12px;background:#2a0f12;border:1px solid #ff6b6b;border-radius:5px;color:#ffb3b3;font-size:11px;line-height:1.4}
+.error-banner button{background:none;border:0;color:#ff6b6b;font-weight:bold;cursor:pointer;padding:2px 6px}
+
+/* ── Upload row feedback in track list ─────────────────────── */
+.track.failed{opacity:.55}
+.track.failed .src-name{text-decoration:line-through;color:#ff8888}
+.track .badge{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:3px;font-size:9px;letter-spacing:.08em}
+.track .badge.ok{background:#173d24;color:var(--accent2)}
+.track .badge.err{background:#4a1218;color:#ff8888}
 
 @media(max-width:900px){
   main{grid-template-columns:1fr}
