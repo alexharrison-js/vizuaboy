@@ -58,13 +58,20 @@
     <div class="panel">
       <div class="ph"><span>SESSION SOURCES</span><span id="sourceCount">0 FILES</span></div>
       <div class="pb">
-        <div class="filezone" id="drop">
+        <!-- Hidden file input lives OUTSIDE the label, visually hidden but focusable -->
+        <input id="files" class="vh-input" type="file" multiple
+               accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.mid,.midi">
+
+        <!-- Clicking the dropzone opens the picker natively -->
+        <label class="filezone" id="drop" for="files">
           <strong>＋ Drop audio, stems or MIDI here</strong>
           WAV · AIFF · MP3 · M4A · OGG · FLAC · AAC · MIDI<br>
           <span class="small">Multiple files supported · files stay on your device</span>
-          <input id="files" type="file" multiple accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.mid,.midi">
-        </div>
-        <button id="pickAudio" class="btn-wide" style="margin-top:8px">SELECT AUDIO / MIDI FILES</button>
+        </label>
+
+        <!-- Native label-button: guaranteed to open picker on every browser -->
+        <label class="btn-wide native-pick" for="files">SELECT AUDIO / MIDI FILES</label>
+
         <div id="tracks" style="margin-top:8px"><div class="small">No audio tracks loaded yet.</div></div>
         <div class="midi-info" id="midiInfo" style="margin-top:8px">
           MIDI is optional. Importing a .mid file adds note activity as an additional visual driver; audio remains the primary input.
@@ -79,13 +86,16 @@
     <div class="panel">
       <div class="ph"><span>BACKGROUND MEDIA / DISTORTION</span><span id="bgMediaStatus" class="muted">NONE</span></div>
       <div class="pb">
-        <div class="filezone" id="bgDrop">
+        <input id="bgFiles" class="vh-input" type="file" accept="image/*,video/*">
+
+        <label class="filezone" id="bgDrop" for="bgFiles">
           <strong>＋ Drop an image or short video as background</strong>
           PNG · JPG · WEBP · MP4 · WEBM · MOV<br>
           <span class="small">The visualizer warps and reacts to your background in real time</span>
-          <input id="bgFiles" type="file" accept="image/*,video/*">
-        </div>
-        <button id="pickBg" class="btn-wide" style="margin-top:8px">SELECT BACKGROUND IMAGE / VIDEO</button>
+        </label>
+
+        <label class="btn-wide native-pick" for="bgFiles">SELECT BACKGROUND IMAGE / VIDEO</label>
+
         <div class="field" style="margin-top:10px">
           <label>DISTORTION MODE</label>
           <select id="bgDistortMode" style="width:100%">
