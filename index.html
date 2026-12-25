@@ -5,10 +5,122 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=3">
+<link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body>
-<div id="boot-diag" style="display:none;position:sticky;top:0;z-index:9999;padding:10px 14px;background:#2a0f12;color:#ffb3b3;border-bottom:2px solid #ff6b6b;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word"></div>
+
+<div id="boot-diag" style="display:block;position:sticky;top:0;z-index:99999;padding:10px 14px;background:#1a0a0d;color:#ffb3b3;border-bottom:2px solid #ff6b6b;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:40vh;overflow:auto">
+  <strong>VIZUABOY BOOT DIAGNOSTIC</strong>
+  <div id="boot-diag-lines">Initializing…</div>
+</div>
+
+<script>
+(function () {
+  var box = document.getElementById('boot-diag-lines');
+  var lines = [];
+
+  function stamp() {
+    var d = new Date();
+    return (
+      String(d.getHours()).padStart(2, '0') + ':' +
+      String(d.getMinutes()).padStart(2, '0') + ':' +
+      String(d.getSeconds()).padStart(2, '0')
+    );
+  }
+
+  function diag(msg) {
+    lines.push('[' + stamp() + '] ' + msg);
+    while (lines.length > 40) lines.shift();
+    if (box) box.textContent = lines.join('\n');
+    try { console.log('[vizuaboy diag]', msg); } catch (e) {}
+  }
+
+  window.vizuaboyDiag = diag;
+
+  diag('inline bootstrap running');
+  diag('location: ' + location.href);
+  diag('userAgent: ' + navigator.userAgent.slice(0, 120));
+
+  window.addEventListener('error', function (e) {
+    if (e && e.target && e.target !== window) {
+      diag('RESOURCE ERROR: ' + (e.target.tagName || '?') +
+           (e.target.src ? ' src=' + String(e.target.src).split('/').slice(-2).join('/') : '') +
+           (e.target.href ? ' href=' + String(e.target.href).split('/').slice(-2).join('/') : ''));
+      return;
+    }
+    diag('JS ERROR: ' + (e.message || 'unknown') +
+         (e.filename ? ' @ ' + String(e.filename).split('/').slice(-2).join('/') + ':' + e.lineno : ''));
+  }, true);
+
+  window.addEventListener('unhandledrejection', function (e) {
+    diag('UNHANDLED REJECTION: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+  });
+
+  diag('canvas#visual present: ' + !!document.getElementById('visual'));
+  diag('#files input present: ' + !!document.getElementById('files'));
+  diag('#bgFiles input present: ' + !!document.getElementById('bgFiles'));
+  diag('AudioContext available: ' + !!(window.AudioContext || window.webkitAudioContext));
+
+  var EXPECTED = [
+    './src/boot-flag.js',
+    './src/state.js',
+    './src/audio-engine.js',
+    './src/midi.js',
+    './src/analysis.js',
+    './src/palette.js',
+    './src/background-media.js',
+    './src/visual-engine.js',
+    './src/export.js',
+    './src/zip.js',
+    './src/ui.js',
+    './src/main.js',
+    './src/visualizers/terrain.js',
+    './src/visualizers/orbit.js',
+    './src/visualizers/bars.js',
+    './src/visualizers/particles.js',
+    './src/visualizers/hybrid.js',
+    './src/visualizers/minimal.js',
+    './src/visualizers/y2k-matrix.js',
+    './src/visualizers/chromatic-prism.js',
+    './src/visualizers/point-cloud.js',
+    './src/visualizers/glitch-mosaic.js',
+    './src/visualizers/dashboard/index.js',
+    './src/visualizers/dashboard/vector.js',
+    './src/visualizers/dashboard/spectrum.js',
+    './src/visualizers/dashboard/roll.js',
+    './src/visualizers/dashboard/aux.js',
+    './src/visualizers/dashboard/lanes.js',
+    './src/visualizers/dashboard/keys.js'
+  ];
+
+  var missing = [];
+  Promise.all(EXPECTED.map(function (path) {
+    return fetch(path + '?v=5', { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
+    }).catch(function (err) {
+      missing.push(path + ' -> ' + (err.message || 'fetch failed'));
+    });
+  })).then(function () {
+    if (missing.length) {
+      diag('MISSING FILES (' + missing.length + '):');
+      missing.forEach(function (m) { diag('  ' + m); });
+      diag('=> App cannot boot until these files exist on the server.');
+    } else {
+      diag('All ' + EXPECTED.length + ' expected module files reachable OK');
+    }
+  });
+
+  setTimeout(function () {
+    if (!window.__VIZUABOY_BOOTED__) {
+      diag('WATCHDOG: main.js never ran after 3s.');
+      diag('=> Likely a module import failure or stale cache.');
+      diag('=> Try: close tab, reopen, or hard-reload.');
+    } else {
+      diag('WATCHDOG: main.js executed OK');
+    }
+  }, 3000);
+})();
+</script>
 
 <header>
   <div>
@@ -193,6 +305,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=3"></script>
+<script type="module" src="./src/main.js?v=5"></script>
 </body>
 </html>
