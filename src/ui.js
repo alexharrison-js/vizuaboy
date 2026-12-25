@@ -17,10 +17,6 @@ import { loadBackgroundFile, clearBackground } from './background-media.js';
 
 const $ = id => document.getElementById(id);
 
-/* ─────────────────────────────────────────────────────────────
-   STATUS / PROGRESS / ERROR UI
-   ───────────────────────────────────────────────────────────── */
-
 export function setStatus(s) {
   const el = $('status');
   if (el) el.textContent = s;
@@ -58,10 +54,6 @@ export function showUploadProgress(visible, label, pct, mode) {
   lbl.className = 'upload-progress-label' + (mode ? ' ' + mode : '');
 }
 
-/* ─────────────────────────────────────────────────────────────
-   HELPERS
-   ───────────────────────────────────────────────────────────── */
-
 const AUDIO_EXTS = ['wav', 'aif', 'aiff', 'mp3', 'm4a', 'ogg', 'oga', 'flac', 'aac', 'opus', 'webm', 'weba'];
 const MIDI_EXTS = ['mid', 'midi'];
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
@@ -81,10 +73,6 @@ function fmtBytes(n) {
 function tick(ms = 40) {
   return new Promise(r => setTimeout(r, ms));
 }
-
-/* ─────────────────────────────────────────────────────────────
-   AUDIO / MIDI LOADING WITH PROGRESS + ERRORS
-   ───────────────────────────────────────────────────────────── */
 
 async function loadFiles(fileList) {
   const files = [...(fileList || [])];
@@ -189,10 +177,6 @@ async function loadFiles(fileList) {
   }, 1200);
 }
 
-/* ─────────────────────────────────────────────────────────────
-   BACKGROUND MEDIA LOADING
-   ───────────────────────────────────────────────────────────── */
-
 async function loadBackground(fileList) {
   const f = (fileList || [])[0];
   hideError();
@@ -229,10 +213,6 @@ async function loadBackground(fileList) {
     showUploadProgress(false);
   }
 }
-
-/* ─────────────────────────────────────────────────────────────
-   SOURCE LIST + DRIVER SELECT
-   ───────────────────────────────────────────────────────────── */
 
 function renderSources() {
   const el = $('tracks');
@@ -329,10 +309,6 @@ function renderDriverSelect() {
   state.driverId = sel.value;
 }
 
-/* ─────────────────────────────────────────────────────────────
-   COLOR SYNC
-   ───────────────────────────────────────────────────────────── */
-
 function syncColorInputs() {
   const bg = $('bg');
   const accent = $('accent');
@@ -365,12 +341,7 @@ function applyPalette(name) {
   syncPaletteSwatch(name);
 }
 
-/* ─────────────────────────────────────────────────────────────
-   UI BINDINGS
-   ───────────────────────────────────────────────────────────── */
-
 export function bindUI() {
-  // Transport
   const playBtn = $('play');
   if (playBtn) {
     playBtn.onclick = () => {
@@ -401,11 +372,9 @@ export function bindUI() {
     };
   }
 
-  // Error banner close
   const errClose = $('errorBannerClose');
   if (errClose) errClose.onclick = hideError;
 
-  // ── AUDIO file input (input itself covers the dropzone — iOS-safe) ──
   const fileInput = $('files');
   if (fileInput) {
     fileInput.addEventListener('change', e => {
@@ -436,7 +405,6 @@ export function bindUI() {
     });
   }
 
-  // ── BACKGROUND media input (input itself covers the dropzone — iOS-safe) ──
   const bgInput = $('bgFiles');
   if (bgInput) {
     bgInput.addEventListener('change', e => {
@@ -498,11 +466,9 @@ export function bindUI() {
     };
   }
 
-  // Driver
   const driverSelect = $('driverSelect');
   if (driverSelect) driverSelect.onchange = e => { state.driverId = e.target.value; };
 
-  // Visual modes
   document.querySelectorAll('[data-mode]').forEach(b => {
     b.onclick = () => {
       state.mode = b.dataset.mode;
@@ -514,7 +480,6 @@ export function bindUI() {
     };
   });
 
-  // Sliders
   const sliders = {
     react: ['reactivity', 'reactVal', 100],
     speed: ['motion', 'speedVal', 100],
@@ -534,14 +499,12 @@ export function bindUI() {
     };
   }
 
-  // Checkboxes
   const glow = $('glow');
   if (glow) glow.onchange = e => { state.bloom = e.target.checked; };
 
   const labels = $('labels');
   if (labels) labels.onchange = e => { state.overlay = e.target.checked; };
 
-  // Palette swatches
   const presets = $('presets');
   if (presets) {
     presets.onclick = e => {
@@ -550,7 +513,6 @@ export function bindUI() {
     };
   }
 
-  // Color inputs
   const colorBindings = [
     ['bg', 'bg'],
     ['accent', 'primary'],
@@ -578,7 +540,6 @@ export function bindUI() {
     };
   }
 
-  // Title
   const title = $('title');
   if (title) {
     title.oninput = e => {
@@ -588,7 +549,6 @@ export function bindUI() {
     };
   }
 
-  // Export settings
   const aspect = $('aspect');
   if (aspect) {
     aspect.onchange = e => {
@@ -609,7 +569,6 @@ export function bindUI() {
   const separateAudio = $('separateAudio');
   if (separateAudio) separateAudio.onchange = e => { state.includeWav = e.target.checked; };
 
-  // Actions
   const snapshotBtn = $('snapshot');
   if (snapshotBtn) snapshotBtn.onclick = snapshot;
 
@@ -624,7 +583,6 @@ export function bindUI() {
   const exportBtn = $('export');
   if (exportBtn) exportBtn.onclick = exportBundle;
 
-  // Initial sync
   syncColorInputs();
   renderSources();
 }
