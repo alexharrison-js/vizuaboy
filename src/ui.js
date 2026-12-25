@@ -1,7 +1,7 @@
 import { state } from './state.js';
 import { PALETTES, randomPalette } from './palette.js';
 import {
-  decodeAudioFile,
+  decodeAudioFromArrayBuffer,
   addAudioBuffer,
   removeSource,
   setSourceVolume,
@@ -17,6 +17,25 @@ import { loadBackgroundFile, clearBackground } from './background-media.js';
 
 const $ = id => document.getElementById(id);
 
+/* ─────────────────────────────────────────────────────────────
+   STATUS / DIAGNOSTIC
+   ───────────────────────────────────────────────────────────── */
+
+function diag(msg) {
+  console.log('[vizuaboy]', msg);
+  const diagEl = document.getElementById('boot-diag');
+  if (diagEl) {
+    const line = `[${new Date().toISOString().slice(11, 19)}] ${msg}`;
+    const prev = diagEl.dataset.lines ? diagEl.dataset.lines.split('\n') : [];
+    prev.push(line);
+    // keep last 20 lines
+    while (prev.length > 20) prev.shift();
+    diagEl.dataset.lines = prev.join('\n');
+    diagEl.textContent = prev.join('\n');
+    diagEl.style.display = 'block';
+  }
+}
+
 export function setStatus(s) {
   const el = $('status');
   if (el) el.textContent = s;
@@ -24,6 +43,7 @@ export function setStatus(s) {
 
 export function showError(msg) {
   console.error('[vizuaboy] ERROR:', msg);
+  diag('ERROR: ' + msg);
   const banner = $('errorBanner');
   const text = $('errorBannerText');
   if (banner && text) {
@@ -54,6 +74,10 @@ export function showUploadProgress(visible, label, pct, mode) {
   lbl.className = 'upload-progress-label' + (mode ? ' ' + mode : '');
 }
 
+/* ─────────────────────────────────────────────────────────────
+   HELPERS
+   ───────────────────────────────────────────────────────────── */
+
 const AUDIO_EXTS = ['wav', 'aif', 'aiff', 'mp3', 'm4a', 'ogg', 'oga', 'flac', 'aac', 'opus', 'webm', 'weba'];
 const MIDI_EXTS = ['mid', 'midi'];
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
@@ -70,9 +94,50 @@ function fmtBytes(n) {
   return (n / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-function tick(ms = 40) {
-  return new Promise(r => setTimeout(r, ms));
+/**
+ * Read a File into an ArrayBuffer using FileReader with byte-range progress.
+ * On iOS, this is much more reliable than file.arrayBuffer() for large files
+ * because it doesn't block the main thread and gives us per-chunk progress.
+ */
+function readFileWithProgress(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onprogress = e => {
+      if (e.lengthComputable && onProgress) {
+        onProgress(e.loaded / e.total);
+      }
+    };
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || Error('FileReader failed'));
+    reader.onabort = () => reject(Error('File read aborted'));
+    try {
+      reader.readAsArrayBuffer(file);
+    } catch (err) {
+      reject(err);
+    }
+  });
 }
+
+/**
+ * Pre-flight estimate: how big is the decoded audio going to be?
+ * A WAV is roughly sampleRate * channels * 2 bytes per second (16-bit).
+ * For encoded formats (mp3/m4a) we guess conservatively.
+ */
+function estimateDecodedBytes(file) {
+  const mb = file.size / (1024 * 1024);
+  const ext = extOf(file.name);
+  if (ext === 'wav' || ext === 'aif' || ext === 'aiff') {
+    // PCM at 16-bit stereo 48kHz ≈ 192 KB/sec. So a 70MB WAV ≈ 6 minutes.
+    // Decoded float32 stereo 48kHz = 384 KB/sec → roughly 2× the file size.
+    return mb * 2.2 * 1024 * 1024;
+  }
+  // compressed: assume ~10× expansion worst case (short mp3 → long float buffer)
+  return mb * 10 * 1024 * 1024;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   AUDIO / MIDI LOADING WITH PROGRESS + ERRORS
+   ───────────────────────────────────────────────────────────── */
 
 async function loadFiles(fileList) {
   const files = [...(fileList || [])];
@@ -83,7 +148,7 @@ async function loadFiles(fileList) {
     return;
   }
 
-  console.log('[vizuaboy] loadFiles:', files.length, 'file(s)', files.map(f => `${f.name} (${f.type || '?'})`));
+  diag(`loadFiles called with ${files.length} file(s): ${files.map(f => `${f.name} (${fmtBytes(f.size)})`).join(', ')}`);
 
   const total = files.length;
   let okCount = 0;
@@ -113,53 +178,91 @@ async function loadFiles(fileList) {
 
     try {
       if (isMidi) {
+        diag(`[${idx + 1}/${total}] reading MIDI ${f.name}`);
         setStep(0.1, `[${idx + 1}/${total}] Reading MIDI: ${f.name}`, '');
-        await tick();
 
-        const buf = await f.arrayBuffer();
+        const buf = await readFileWithProgress(f, frac => {
+          setStep(0.1 + frac * 0.4, `[${idx + 1}/${total}] Reading MIDI: ${Math.round(frac * 100)}%`, '');
+        });
 
         setStep(0.5, `[${idx + 1}/${total}] Parsing MIDI: ${f.name}`, '');
-        await tick();
 
         parseMidi(buf, f.name);
         okCount++;
 
         setStep(1, `[${idx + 1}/${total}] MIDI loaded: ${f.name}`, 'done');
         setStatus('MIDI loaded: ' + f.name + ' (' + fmtBytes(f.size) + ')');
-        await tick(120);
+        diag(`MIDI loaded: ${f.name}`);
         continue;
       }
 
       if (isAudio) {
-        setStep(0.1, `[${idx + 1}/${total}] Reading audio: ${f.name} (${fmtBytes(f.size)})`, '');
-        await tick();
+        const sizeMB = f.size / (1024 * 1024);
+        diag(`[${idx + 1}/${total}] audio ${f.name} (${fmtBytes(f.size)})`);
 
-        const buffer = await decodeAudioFile(f);
+        // Warn on very large files — iOS may run out of memory decoding
+        const estDecoded = estimateDecodedBytes(f);
+        if (estDecoded > 400 * 1024 * 1024) {
+          diag(`WARNING: decoded size estimated ~${(estDecoded / (1024 * 1024)).toFixed(0)} MB. iOS may fail or take a long time.`);
+        }
 
-        setStep(0.7, `[${idx + 1}/${total}] Decoded: ${f.name} (${buffer.duration.toFixed(1)}s)`, '');
-        await tick();
+        setStep(0.05, `[${idx + 1}/${total}] Reading ${f.name} (${fmtBytes(f.size)})`, '');
+
+        // 1. Read file with real byte-level progress
+        const arrayBuffer = await readFileWithProgress(f, frac => {
+          const pct = Math.round(frac * 100);
+          setStep(0.05 + frac * 0.35,
+            `[${idx + 1}/${total}] Reading ${f.name}: ${pct}% (${fmtBytes(Math.round(f.size * frac))} / ${fmtBytes(f.size)})`,
+            '');
+          if (pct % 25 === 0) diag(`read progress: ${pct}%`);
+        });
+
+        diag(`read complete: ${fmtBytes(arrayBuffer.byteLength)}`);
+
+        // 2. Decode with progress hint — decodeAudioData is synchronous-ish
+        //    on the main thread; we yield to let the progress bar repaint first
+        setStep(0.45, `[${idx + 1}/${total}] Decoding ${f.name} — this can take 10–60s for large files…`, '');
+
+        // Yield 2 frames so the progress bar paints before decode blocks
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const decodeStart = performance.now();
+        let buffer;
+        try {
+          buffer = await decodeAudioFromArrayBuffer(arrayBuffer);
+        } catch (err) {
+          // Give a specific message for large WAVs
+          throw Error(
+            `decode failed (${err?.message || 'unknown'}). ` +
+            `File is ${fmtBytes(f.size)}. On iPhone, try a smaller file (<30 MB) or convert to MP3/128kbps.`
+          );
+        }
+        const decodeMs = Math.round(performance.now() - decodeStart);
+        diag(`decoded in ${decodeMs}ms: ${buffer.duration.toFixed(1)}s, ${buffer.sampleRate}Hz, ${buffer.numberOfChannels}ch`);
+
+        setStep(0.85, `[${idx + 1}/${total}] Decoded ${f.name} (${buffer.duration.toFixed(1)}s) — attaching…`, '');
 
         addAudioBuffer(f.name, buffer);
         okCount++;
 
         setStep(1, `[${idx + 1}/${total}] Loaded: ${f.name}`, 'done');
         setStatus('Loaded ' + f.name + ' (' + buffer.duration.toFixed(1) + 's)');
-        await tick(120);
+        diag(`audio loaded: ${f.name}`);
         continue;
       }
 
       const msg = `Unsupported file "${f.name}" (${f.type || ext || 'unknown'}). Audio: WAV/MP3/M4A/OGG/FLAC/AIFF. MIDI: .mid/.midi`;
       errors.push(msg);
       setStep(1, `[${idx + 1}/${total}] Skipped: ${f.name}`, 'error');
-      console.warn('[vizuaboy] skipped unsupported:', f.name, f.type);
-      await tick(120);
+      diag('unsupported: ' + f.name + ' (' + (f.type || ext) + ')');
     } catch (err) {
       const reason = err?.message || String(err);
       const msg = `Failed: "${f.name}" — ${reason}`;
       errors.push(msg);
+      diag('FAILED: ' + f.name + ' — ' + reason);
       console.error('[vizuaboy] error for', f.name, err);
       setStep(1, `[${idx + 1}/${total}] FAILED: ${f.name}`, 'error');
-      await tick(220);
+      await new Promise(r => setTimeout(r, 400));
     }
   }
 
@@ -174,8 +277,12 @@ async function loadFiles(fileList) {
 
   setTimeout(() => {
     showUploadProgress(false);
-  }, 1200);
+  }, 1500);
 }
+
+/* ─────────────────────────────────────────────────────────────
+   BACKGROUND MEDIA LOADING
+   ───────────────────────────────────────────────────────────── */
 
 async function loadBackground(fileList) {
   const f = (fileList || [])[0];
@@ -197,6 +304,7 @@ async function loadBackground(fileList) {
   }
 
   try {
+    diag('loading background: ' + f.name + ' (' + fmtBytes(f.size) + ')');
     showUploadProgress(true, `Loading background: ${f.name} (${fmtBytes(f.size)})`, 30, '');
     const media = await loadBackgroundFile(f);
     showUploadProgress(true, `Background ready: ${f.name}`, 100, 'done');
@@ -205,6 +313,7 @@ async function loadBackground(fileList) {
     if (statusEl) statusEl.textContent = media.type.toUpperCase() + ' · ' + media.width + '×' + media.height;
 
     setStatus('Background loaded: ' + f.name);
+    diag('background loaded: ' + f.name + ' → ' + media.width + '×' + media.height);
     setTimeout(() => showUploadProgress(false), 900);
   } catch (err) {
     const reason = err?.message || String(err);
@@ -213,6 +322,10 @@ async function loadBackground(fileList) {
     showUploadProgress(false);
   }
 }
+
+/* ─────────────────────────────────────────────────────────────
+   SOURCE LIST + DRIVER SELECT
+   ───────────────────────────────────────────────────────────── */
 
 function renderSources() {
   const el = $('tracks');
@@ -309,6 +422,10 @@ function renderDriverSelect() {
   state.driverId = sel.value;
 }
 
+/* ─────────────────────────────────────────────────────────────
+   COLOR SYNC
+   ───────────────────────────────────────────────────────────── */
+
 function syncColorInputs() {
   const bg = $('bg');
   const accent = $('accent');
@@ -340,6 +457,10 @@ function applyPalette(name) {
   syncColorInputs();
   syncPaletteSwatch(name);
 }
+
+/* ─────────────────────────────────────────────────────────────
+   UI BINDINGS
+   ───────────────────────────────────────────────────────────── */
 
 export function bindUI() {
   const playBtn = $('play');
@@ -375,16 +496,18 @@ export function bindUI() {
   const errClose = $('errorBannerClose');
   if (errClose) errClose.onclick = hideError;
 
+  // Audio file input
   const fileInput = $('files');
   if (fileInput) {
     fileInput.addEventListener('change', e => {
       const files = [...e.target.files];
-      console.log('[vizuaboy] audio input change:', files.length, 'file(s)');
+      diag(`change fired on #files with ${files.length} file(s)`);
       showUploadProgress(true, `Selected ${files.length} file(s) — reading…`, 2, '');
       loadFiles(files);
       e.target.value = '';
     });
     fileInput.addEventListener('cancel', () => {
+      diag('file picker cancelled');
       showUploadProgress(false);
       setStatus('No files selected');
     });
@@ -400,21 +523,23 @@ export function bindUI() {
     drop.addEventListener('drop', e => {
       e.preventDefault();
       drop.classList.remove('drag');
-      console.log('[vizuaboy] audio drop:', e.dataTransfer.files.length, 'file(s)');
+      diag(`audio drop: ${e.dataTransfer.files.length} file(s)`);
       loadFiles([...e.dataTransfer.files]);
     });
   }
 
+  // Background media input
   const bgInput = $('bgFiles');
   if (bgInput) {
     bgInput.addEventListener('change', e => {
       const files = [...e.target.files];
-      console.log('[vizuaboy] bg input change:', files.length, 'file(s)');
+      diag(`change fired on #bgFiles with ${files.length} file(s)`);
       showUploadProgress(true, `Selected background — reading…`, 2, '');
       loadBackground(files);
       e.target.value = '';
     });
     bgInput.addEventListener('cancel', () => {
+      diag('background picker cancelled');
       showUploadProgress(false);
       setStatus('No background selected');
     });
@@ -430,7 +555,7 @@ export function bindUI() {
     bgDrop.addEventListener('drop', e => {
       e.preventDefault();
       bgDrop.classList.remove('drag');
-      console.log('[vizuaboy] bg drop:', e.dataTransfer.files.length, 'file(s)');
+      diag(`bg drop: ${e.dataTransfer.files.length} file(s)`);
       loadBackground([...e.dataTransfer.files]);
     });
   }
