@@ -5,17 +5,22 @@ let startTime = 0, offset = 0;
 
 export function ensureAudio() {
   if (ctx) return ctx;
+
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) throw Error('Web Audio API unavailable in this browser');
+
   ctx = new AC();
+
   master = ctx.createGain();
   master.connect(ctx.destination);
+
   dest = ctx.createMediaStreamDestination();
   master.connect(dest);
 
   mixAnalyser = ctx.createAnalyser();
   mixAnalyser.fftSize = 4096;
   mixAnalyser.smoothingTimeConstant = 0.78;
+
   return ctx;
 }
 
@@ -25,33 +30,32 @@ export function getOutputStream() { return dest ? dest.stream : null; }
 /**
  * Universal audio decode:
  *  - resumes suspended context (Safari/Chrome autoplay policy)
- *  - tries native decodeAudioData
- *  - falls back to <audio> element decode for odd containers (some .m4a/.opus)
- * Accepts any file the browser can play.
+ *  - tries decodeAudioData via Promise + callback fallback (older Safari)
+ *  - supports any audio the browser can decode (WAV/MP3/M4A/OGG/FLAC/AIFF/AAC/Opus/WebM)
  */
 export async function decodeAudioAny(file) {
   ensureAudio();
+
   if (ctx.state === 'suspended') {
     try { await ctx.resume(); } catch {}
   }
 
   const arrayBuffer = await file.arrayBuffer();
 
-  // Primary: decodeAudioData (Promise + callback fallback)
   try {
     return await new Promise((resolve, reject) => {
       try {
         const p = ctx.decodeAudioData(arrayBuffer.slice(0), resolve, reject);
         if (p && typeof p.then === 'function') p.then(resolve, reject);
-      } catch (e) { reject(e); }
+      } catch (e) {
+        reject(e);
+      }
     });
   } catch (primaryErr) {
-    // Fallback: play in an <audio> tag, capture via MediaElementSource?
-    // Not needed for decoding — instead try a second decodeAudioData on original buffer.
-    // If that also fails, throw the primary error with context.
     throw Error(
-      'Browser could not decode this file (' + (primaryErr.message || 'unknown codec') + '). ' +
-      'Try WAV, MP3, or M4A.'
+      'Browser could not decode this file (' +
+      (primaryErr.message || 'unknown codec') +
+      '). Try WAV, MP3, or M4A.'
     );
   }
 }
@@ -62,6 +66,7 @@ export async function decodeAudioFile(file) {
 
 export function addAudioBuffer(name, buffer) {
   ensureAudio();
+
   const s = {
     id: crypto.randomUUID(),
     name,
@@ -70,28 +75,43 @@ export function addAudioBuffer(name, buffer) {
     volume: 1,
     muted: false,
   };
+
   const an = ctx.createAnalyser();
   an.fftSize = 4096;
   an.smoothingTimeConstant = 0.78;
+
   const gain = ctx.createGain();
   gain.gain.value = 1;
+
   an.connect(gain);
   gain.connect(master);
   gain.connect(mixAnalyser);
+
   s._analyser = an;
   s._gain = gain;
   s._node = null;
+
   state.sources.push(s);
-  console.log('[vizuaboy] added audio:', name, buffer.duration.toFixed(2) + 's', buffer.numberOfChannels + 'ch');
+
+  console.log(
+    '[vizuaboy] added audio:',
+    name,
+    buffer.duration.toFixed(2) + 's',
+    buffer.numberOfChannels + 'ch'
+  );
+
   return s;
 }
 
 export function removeSource(id) {
   const i = state.sources.findIndex(s => s.id === id);
   if (i < 0) return;
+
   const s = state.sources[i];
+
   if (s._node) { try { s._node.stop(); } catch {} }
   if (s._gain) { try { s._gain.disconnect(); } catch {} }
+
   state.sources.splice(i, 1);
 }
 
@@ -111,6 +131,7 @@ export function setSourceMuted(id, muted) {
 
 export function play() {
   if (!activeAudio().length) return false;
+
   ensureAudio();
   ctx.resume();
   stop(false);
@@ -122,6 +143,7 @@ export function play() {
     src.start(0, Math.min(offset, s.buffer.duration));
     s._node = src;
   }
+
   startTime = ctx.currentTime;
   state.playing = true;
   return true;
@@ -129,9 +151,14 @@ export function play() {
 
 export function stop(reset = true) {
   for (const s of state.sources) {
-    if (s._node) { try { s._node.stop(); } catch {} s._node = null; }
+    if (s._node) {
+      try { s._node.stop(); } catch {}
+      s._node = null;
+    }
   }
+
   if (state.playing && ctx) offset += ctx.currentTime - startTime;
+
   state.playing = false;
   if (reset) offset = 0;
 }
@@ -152,15 +179,18 @@ export function getAnalysis(sourceId = 'mix') {
   const an = sourceId === 'mix'
     ? mixAnalyser
     : (state.sources.find(s => s.id === sourceId) || {})._analyser;
+
   if (!an) return null;
 
   const n = an.frequencyBinCount;
   const freq = new Uint8Array(n);
   const time = new Uint8Array(an.fftSize);
+
   an.getByteFrequencyData(freq);
   an.getByteTimeDomainData(time);
 
   const bins = new Float32Array(256);
+
   for (let i = 0; i < 256; i++) {
     const idx = Math.min(n - 1, Math.floor(Math.pow(i / 255, 1.65) * (n - 1)));
     let v = 0;
@@ -169,7 +199,10 @@ export function getAnalysis(sourceId = 'mix') {
   }
 
   let rms = 0;
-  for (const x of time) { const v = (x - 128) / 128; rms += v * v; }
+  for (const x of time) {
+    const v = (x - 128) / 128;
+    rms += v * v;
+  }
   rms = Math.sqrt(rms / Math.max(1, time.length));
 
   let low = 0, mid = 0, high = 0;
@@ -180,7 +213,9 @@ export function getAnalysis(sourceId = 'mix') {
   }
 
   return {
-    bins, time, rms,
+    bins,
+    time,
+    rms,
     low: low / (19 * 255),
     mid: mid / (160 * 255),
     high: high / Math.max(1, (n - 180) * 255),
@@ -188,8 +223,12 @@ export function getAnalysis(sourceId = 'mix') {
 }
 
 export function stereoFrame(sourceId = 'mix') {
-  const s = sourceId === 'mix' ? activeAudio()[0] : state.sources.find(x => x.id === sourceId);
+  const s = sourceId === 'mix'
+    ? activeAudio()[0]
+    : state.sources.find(x => x.id === sourceId);
+
   if (!s || !s.buffer) return null;
+
   const buf = s.buffer;
   const L = buf.getChannelData(0);
   const R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
@@ -197,19 +236,24 @@ export function stereoFrame(sourceId = 'mix') {
   const t = getTime();
   const i = Math.floor(t * sr);
   const win = 2048;
+
   const l = L.subarray(i, i + win);
   const r = R.subarray(i, i + win);
+
   if (l.length < 16) return null;
 
   let sum = 0, diff = 0, lE = 0, rE = 0;
+
   for (let k = 0; k < l.length; k++) {
     sum += l[k] * r[k];
     diff += Math.abs(l[k] - r[k]);
     lE += l[k] * l[k];
     rE += r[k] * r[k];
   }
+
   const corr = sum / Math.max(1e-6, Math.sqrt(lE * rE));
   const width = diff / Math.max(1e-6, l.length);
   const bal = (rE - lE) / Math.max(1e-6, rE + lE);
+
   return { l, r, corr, width, bal };
 }
