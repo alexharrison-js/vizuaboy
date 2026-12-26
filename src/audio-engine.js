@@ -49,42 +49,31 @@ function diag(msg) {
 }
 
 /* ─────────────────────────────────────────────────────────────
-   iOS PATH: media element → analyser, no decode needed
+   MEDIA ELEMENT SOURCE (used for iOS audio files and for video files
+   from which we extract audio)
    ───────────────────────────────────────────────────────────── */
 
-/**
- * On iOS, decodeAudioData blocks the main thread indefinitely for M4A/MP3.
- * The reliable path is to use an HTMLAudioElement as the audio source,
- * route it through a MediaElementAudioSourceNode into an AnalyserNode for
- * visualization, and play it directly for audio output.
- *
- * The source object has no AudioBuffer, so:
- *  - playback works via HTMLAudioElement.play()
- *  - analysis works via the AnalyserNode
- *  - export works via MediaRecorder capturing canvas + audio stream,
- *    with the media element's output routed to MediaStreamDestination
- *
- * This function creates the source object, attaches the audio element,
- * and returns it. It does NOT need to wait for decode.
- */
-export function addMediaElementSource(name, file) {
+export function addMediaElementSource(name, file, { asVideo = false } = {}) {
   ensureAudio();
 
   const url = URL.createObjectURL(file);
 
-  const audioEl = document.createElement('audio');
-  audioEl.src = url;
-  audioEl.preload = 'auto';
-  audioEl.crossOrigin = 'anonymous';
-  audioEl.playsInline = true;
-  audioEl.setAttribute('playsinline', '');
-  // Keep it muted while we attach the analyser; we'll unmute on play
-  audioEl.muted = false;
+  const el = asVideo ? document.createElement('video') : document.createElement('audio');
+  el.src = url;
+  el.preload = 'auto';
+  el.crossOrigin = 'anonymous';
+  el.playsInline = true;
+  el.setAttribute('playsinline', '');
+  el.setAttribute('webkit-playsinline', '');
+  el.muted = false;
+  if (asVideo) {
+    el.setAttribute('muted', '');
+    el.muted = true;   // video track audio comes through Web Audio graph
+  }
 
-  // Media element source — only works once per element
   let mediaSource;
   try {
-    mediaSource = ctx.createMediaElementSource(audioEl);
+    mediaSource = ctx.createMediaElementSource(el);
   } catch (err) {
     URL.revokeObjectURL(url);
     throw Error('createMediaElementSource failed: ' + (err.message || err));
@@ -106,25 +95,26 @@ export function addMediaElementSource(name, file) {
     id: crypto.randomUUID(),
     name,
     kind: 'audio',
-    buffer: null,           // no AudioBuffer on iOS path
-    audioEl,
+    buffer: null,
+    audioEl: el,
     mediaSource,
     url,
-    duration: 0,            // filled when metadata loads
+    duration: 0,
     volume: 1,
     muted: false,
+    fromVideo: asVideo,
     _analyser: an,
     _gain: gain,
     _node: null,
   };
 
   state.sources.push(s);
-  diag(`media element source attached: ${name}`);
+  diag(`media element source attached: ${name}${asVideo ? ' (from video)' : ''}`);
   return s;
 }
 
 /* ─────────────────────────────────────────────────────────────
-   NON-iOS PATH: decodeAudioData as before
+   NON-iOS PATH: decodeAudioData for audio files
    ───────────────────────────────────────────────────────────── */
 
 function decodeWithAudioContext(arrayBuffer) {
@@ -182,6 +172,7 @@ export function addAudioBuffer(name, buffer) {
     buffer,
     volume: 1,
     muted: false,
+    fromVideo: false,
   };
 
   const an = ctx.createAnalyser();
@@ -248,11 +239,9 @@ export function play() {
 
   for (const s of audio) {
     if (s.audioEl) {
-      // Media element path (iOS)
       try { s.audioEl.currentTime = Math.min(offset, s.audioEl.duration || 0); } catch {}
       s.audioEl.play().catch(() => {});
     } else if (s.buffer) {
-      // AudioBuffer path
       const src = ctx.createBufferSource();
       src.buffer = s.buffer;
       src.connect(s._analyser);
@@ -285,7 +274,6 @@ export function stop(reset = true) {
 
 export function getTime() {
   if (!state.playing) return offset;
-  // If we have a media element, prefer its currentTime
   for (const s of activeAudio()) {
     if (s.audioEl && !isNaN(s.audioEl.currentTime)) return s.audioEl.currentTime;
   }
@@ -365,7 +353,6 @@ export function stereoFrame(sourceId = 'mix') {
 
   if (!s) return null;
 
-  // AudioBuffer path
   if (s.buffer) {
     const buf = s.buffer;
     const L = buf.getChannelData(0);
@@ -393,7 +380,6 @@ export function stereoFrame(sourceId = 'mix') {
     return { l, r, corr, width, bal };
   }
 
-  // Media element path: derive a pseudo stereoFrame from the analyser time domain
   const an = s._analyser;
   if (!an) return null;
   const time = new Uint8Array(an.fftSize);
