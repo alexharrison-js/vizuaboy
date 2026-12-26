@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=8">
+<link rel="stylesheet" href="./styles.css?v=9">
 </head>
 <body>
 
@@ -148,7 +148,7 @@
 
   var missing = [];
   Promise.all(EXPECTED.map(function (path) {
-    return fetch(path + '?v=8', { cache: 'no-store' }).then(function (res) {
+    return fetch(path + '?v=9', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
     }).catch(function (err) {
       missing.push(path + ' -> ' + (err.message || 'fetch failed'));
@@ -353,6 +353,13 @@
         <label class="check"><input type="checkbox" id="separateAudio" checked> Include separate WAV mix</label>
         <label class="check"><input type="checkbox" id="saveToPhotos"> Save to Photos (iPhone) — use share sheet instead of ZIP</label>
         <div class="small">On iPhone, "Save to Photos" opens the native share sheet so you can save the video directly to your Photos library. ZIP export is for desktop or if you need the WAV separately.</div>
+
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line,#383b46)">
+          <div style="font-size:10px;letter-spacing:.12em;color:#858994;margin-bottom:6px">EXPORT CACHE</div>
+          <div id="exportCacheStatus" style="font-size:11px;color:#d7d7e6;line-height:1.5;margin-bottom:8px;word-break:break-word">No cached export</div>
+          <button id="clearExportCache" class="btn-wide" disabled>🗑 CLEAR CACHED EXPORT</button>
+          <div class="small" style="margin-top:6px">The last rendered video is kept in memory so tapping SAVE TO PHOTOS again re-opens the share sheet without re-recording. Clear it to free memory or force a fresh render.</div>
+        </div>
       </div>
     </div>
   </aside>
@@ -363,6 +370,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=8"></script>
+<script type="module" src="./src/main.js?v=9"></script>
 </body>
 </html>
