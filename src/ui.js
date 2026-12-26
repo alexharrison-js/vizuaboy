@@ -2,6 +2,8 @@ import { state } from './state.js';
 import { PALETTES, randomPalette } from './palette.js';
 import {
   decodeAudioFromArrayBuffer,
+  addMediaElementSource,
+  isIOS,
   unlockAudio,
   addAudioBuffer,
   removeSource,
@@ -83,9 +85,7 @@ function readFileWithProgress(file, onProgress) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onprogress = e => {
-      if (e.lengthComputable && onProgress) {
-        onProgress(e.loaded / e.total);
-      }
+      if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total);
     };
     reader.onload = () => resolve(reader.result);
     reader.onerror = () => reject(reader.error || Error('FileReader failed'));
@@ -98,17 +98,7 @@ function readFileWithProgress(file, onProgress) {
   });
 }
 
-function estimateDecodedBytes(file) {
-  const mb = file.size / (1024 * 1024);
-  const ext = extOf(file.name);
-  if (ext === 'wav' || ext === 'aif' || ext === 'aiff') {
-    return mb * 2.2 * 1024 * 1024;
-  }
-  return mb * 10 * 1024 * 1024;
-}
-
 async function loadFiles(fileList) {
-  // CRITICAL for iOS: unlock audio inside the user gesture, BEFORE any await
   unlockAudio();
 
   const files = [...(fileList || [])];
@@ -170,10 +160,53 @@ async function loadFiles(fileList) {
       if (isAudio) {
         diag(`[${idx + 1}/${total}] audio ${f.name} (${fmtBytes(f.size)})`);
 
-        const estDecoded = estimateDecodedBytes(f);
-        if (estDecoded > 400 * 1024 * 1024) {
-          diag(`WARNING: decoded size estimated ~${(estDecoded / (1024 * 1024)).toFixed(0)} MB. iOS may fail or take a long time.`);
+        // iOS: skip decodeAudioData entirely — it blocks main thread on M4A/MP3.
+        // Use media element path instead.
+        if (isIOS()) {
+          diag(`iOS detected — using media element path for ${f.name}`);
+
+          setStep(0.3, `[${idx + 1}/${total}] Attaching media element: ${f.name}`, '');
+
+          const source = addMediaElementSource(f.name, f);
+
+          // Wait for metadata so we have duration
+          await new Promise((resolve, reject) => {
+            const el = source.audioEl;
+            if (el.readyState >= 1 && isFinite(el.duration)) {
+              resolve();
+              return;
+            }
+
+            const timeout = setTimeout(() => {
+              reject(Error('audio metadata load timed out (20s)'));
+            }, 20000);
+
+            const onMeta = () => {
+              clearTimeout(timeout);
+              resolve();
+            };
+            const onErr = () => {
+              clearTimeout(timeout);
+              reject(Error('audio element failed to load: ' + (el.error?.message || 'unknown')));
+            };
+
+            el.addEventListener('loadedmetadata', onMeta, { once: true });
+            el.addEventListener('error', onErr, { once: true });
+            try { el.load(); } catch {}
+          });
+
+          source.duration = source.audioEl.duration;
+          diag(`iOS media element ready: ${source.duration.toFixed(1)}s`);
+
+          okCount++;
+          setStep(1, `[${idx + 1}/${total}] Loaded: ${f.name} (${source.duration.toFixed(1)}s)`, 'done');
+          setStatus('Loaded ' + f.name + ' (' + source.duration.toFixed(1) + 's)');
+          diag(`audio loaded (iOS media element): ${f.name}`);
+          continue;
         }
+
+        // Non-iOS: decodeAudioData path
+        diag(`[${idx + 1}/${total}] non-iOS — using decodeAudioData for ${f.name}`);
 
         setStep(0.05, `[${idx + 1}/${total}] Reading ${f.name} (${fmtBytes(f.size)})`, '');
 
@@ -187,25 +220,21 @@ async function loadFiles(fileList) {
 
         diag(`read complete: ${fmtBytes(arrayBuffer.byteLength)}`);
 
-        setStep(0.45, `[${idx + 1}/${total}] Decoding ${f.name} — this can take 10–60s for large files…`, '');
-
+        setStep(0.45, `[${idx + 1}/${total}] Decoding ${f.name}…`, '');
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
         const decodeStart = performance.now();
         let buffer;
         try {
-          buffer = await decodeAudioFromArrayBuffer(arrayBuffer, f);
+          buffer = await decodeAudioFromArrayBuffer(arrayBuffer);
         } catch (err) {
-          throw Error(
-            `decode failed (${err?.message || 'unknown'}). ` +
-            `File is ${fmtBytes(f.size)}. On iPhone, try a smaller file or convert to WAV/MP3.`
-          );
+          throw Error(`decode failed (${err?.message || 'unknown'}). Try WAV, MP3, or M4A.`);
         }
 
         const decodeMs = Math.round(performance.now() - decodeStart);
         diag(`decoded in ${decodeMs}ms: ${buffer.duration.toFixed(1)}s, ${buffer.sampleRate}Hz, ${buffer.numberOfChannels}ch`);
 
-        setStep(0.85, `[${idx + 1}/${total}] Decoded ${f.name} (${buffer.duration.toFixed(1)}s) — attaching…`, '');
+        setStep(0.85, `[${idx + 1}/${total}] Decoded ${f.name} (${buffer.duration.toFixed(1)}s)`, '');
 
         addAudioBuffer(f.name, buffer);
         okCount++;
@@ -216,10 +245,10 @@ async function loadFiles(fileList) {
         continue;
       }
 
-      const msg = `Unsupported file "${f.name}" (${f.type || ext || 'unknown'}). Audio: WAV/MP3/M4A/OGG/FLAC/AIFF. MIDI: .mid/.midi`;
+      const msg = `Unsupported file "${f.name}". Audio: WAV/MP3/M4A/OGG/FLAC/AIFF. MIDI: .mid/.midi`;
       errors.push(msg);
       setStep(1, `[${idx + 1}/${total}] Skipped: ${f.name}`, 'error');
-      diag('unsupported: ' + f.name + ' (' + (f.type || ext) + ')');
+      diag('unsupported: ' + f.name);
     } catch (err) {
       const reason = err?.message || String(err);
       const msg = `Failed: "${f.name}" — ${reason}`;
@@ -261,7 +290,7 @@ async function loadBackground(fileList) {
   const isVideo = f.type.startsWith('video/') || VIDEO_EXTS.includes(ext);
 
   if (!isImage && !isVideo) {
-    showError(`Background must be an image (PNG/JPG/WEBP) or short video (MP4/WEBM). Got: ${f.name}`);
+    showError(`Background must be an image or short video. Got: ${f.name}`);
     setStatus('Background failed');
     return;
   }
@@ -276,7 +305,7 @@ async function loadBackground(fileList) {
     if (statusEl) statusEl.textContent = media.type.toUpperCase() + ' · ' + media.width + '×' + media.height;
 
     setStatus('Background loaded: ' + f.name);
-    diag('background loaded: ' + f.name + ' → ' + media.width + '×' + media.height);
+    diag('background loaded: ' + f.name);
     setTimeout(() => showUploadProgress(false), 900);
   } catch (err) {
     const reason = err?.message || String(err);
@@ -313,11 +342,12 @@ function renderSources() {
       const name = document.createElement('span');
       name.className = 'src-name';
       name.textContent = s.name;
-      name.title = s.name + ' · ' + s.buffer.duration.toFixed(1) + 's';
+      const dur = s.buffer ? s.buffer.duration : (s.duration || (s.audioEl?.duration) || 0);
+      name.title = s.name + ' · ' + dur.toFixed(1) + 's';
 
       const badge = document.createElement('span');
       badge.className = 'badge ok';
-      badge.textContent = s.buffer.duration.toFixed(1) + 's';
+      badge.textContent = dur > 0 ? dur.toFixed(1) + 's' : '…';
 
       const vol = document.createElement('input');
       vol.type = 'range';
@@ -450,7 +480,6 @@ export function bindUI() {
   const fileInput = $('files');
   if (fileInput) {
     fileInput.addEventListener('change', e => {
-      // Unlock audio INSIDE the gesture before doing anything else
       unlockAudio();
       const files = [...e.target.files];
       diag(`change fired on #files with ${files.length} file(s)`);
