@@ -49,8 +49,17 @@ function diag(msg) {
 }
 
 /* ─────────────────────────────────────────────────────────────
-   MEDIA ELEMENT SOURCE (used for iOS audio files and for video files
-   from which we extract audio)
+   MEDIA ELEMENT SOURCE
+
+   IMPORTANT:
+   - For pure audio files on iOS (asVideo: false): el.muted = false, but
+     the element plays in the Web Audio graph (no direct speaker output).
+   - For video files (asVideo: true): DO NOT set el.muted = true on this
+     element. In WebKit, muting a media element disconnects its audio
+     from createMediaElementSource and the analyser gets silence. Instead
+     leave muted = false and let MediaElementSource take over output.
+     The element still produces audio through Web Audio, and its own
+     speaker output is suppressed by the spec.
    ───────────────────────────────────────────────────────────── */
 
 export function addMediaElementSource(name, file, { asVideo = false } = {}) {
@@ -65,10 +74,16 @@ export function addMediaElementSource(name, file, { asVideo = false } = {}) {
   el.playsInline = true;
   el.setAttribute('playsinline', '');
   el.setAttribute('webkit-playsinline', '');
+
+  // CRITICAL: never mute the audio-source element. Muting disconnects its
+  // audio from the Web Audio graph in WebKit.
   el.muted = false;
+  el.volume = 1;
+
+  // For video elements, we discard the picture (never attach to DOM) but
+  // let audio flow through MediaElementAudioSourceNode.
   if (asVideo) {
-    el.setAttribute('muted', '');
-    el.muted = true;   // video track audio comes through Web Audio graph
+    el.style.display = 'none';
   }
 
   let mediaSource;
@@ -109,12 +124,12 @@ export function addMediaElementSource(name, file, { asVideo = false } = {}) {
   };
 
   state.sources.push(s);
-  diag(`media element source attached: ${name}${asVideo ? ' (from video)' : ''}`);
+  diag(`media element source attached: ${name}${asVideo ? ' (from video)' : ''} — muted=${el.muted}`);
   return s;
 }
 
 /* ─────────────────────────────────────────────────────────────
-   NON-iOS PATH: decodeAudioData for audio files
+   NON-iOS PATH: decodeAudioData for pure audio files
    ───────────────────────────────────────────────────────────── */
 
 function decodeWithAudioContext(arrayBuffer) {
@@ -228,6 +243,7 @@ export function setSourceMuted(id, muted) {
   if (!s || !s._gain) return;
   s.muted = muted;
   s._gain.gain.value = muted ? 0 : s.volume;
+  // Don't touch el.muted — we route via Web Audio only
 }
 
 export function play() {
@@ -239,8 +255,19 @@ export function play() {
 
   for (const s of audio) {
     if (s.audioEl) {
+      // Ensure the element is unmuted and unmuted volume is 1 so its audio
+      // flows into MediaElementAudioSourceNode
+      try { s.audioEl.muted = false; } catch {}
+      try { s.audioEl.volume = 1; } catch {}
       try { s.audioEl.currentTime = Math.min(offset, s.audioEl.duration || 0); } catch {}
-      s.audioEl.play().catch(() => {});
+
+      const playPromise = s.audioEl.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(err => {
+          diag(`play() rejected for ${s.name}: ${err?.message || err}`);
+        });
+      }
+      diag(`playing media element: ${s.name} (muted=${s.audioEl.muted}, vol=${s.audioEl.volume})`);
     } else if (s.buffer) {
       const src = ctx.createBufferSource();
       src.buffer = s.buffer;
