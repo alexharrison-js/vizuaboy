@@ -5,6 +5,14 @@ let frameCanvas = null, frameCtx = null;
 let effectCanvas = null, effectCtx = null;
 let feedbackCanvas = null, feedbackCtx = null;
 
+const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
+const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
+
+function extOf(name) {
+  const i = name.lastIndexOf('.');
+  return i >= 0 ? name.slice(i + 1).toLowerCase() : '';
+}
+
 export function ensureMediaCanvases() {
   if (!frameCanvas) {
     frameCanvas = document.createElement('canvas');
@@ -20,10 +28,12 @@ export function ensureMediaCanvases() {
 
 export function loadBackgroundFile(file) {
   return new Promise((resolve, reject) => {
+    const ext = extOf(file.name);
+    const isVideoType = file.type.startsWith('video/') || VIDEO_EXTS.includes(ext);
+    const isImageType = file.type.startsWith('image/') || IMAGE_EXTS.includes(ext);
     const url = URL.createObjectURL(file);
-    const type = file.type.startsWith('video/') ? 'video' : 'image';
 
-    if (type === 'image') {
+    if (isImageType && !isVideoType) {
       const img = new Image();
 
       img.onload = () => {
@@ -48,58 +58,56 @@ export function loadBackgroundFile(file) {
       };
 
       img.src = url;
-    } else {
-      if (videoEl) {
-        try { videoEl.pause(); } catch {}
-        videoEl.remove();
-        videoEl = null;
-      }
-
-      videoEl = document.createElement('video');
-      videoEl.setAttribute('playsinline', '');
-      videoEl.setAttribute('webkit-playsinline', '');
-      videoEl.setAttribute('muted', '');
-      videoEl.muted = true;
-      videoEl.loop = true;
-      videoEl.playsInline = true;
-      videoEl.preload = 'auto';
-      videoEl.crossOrigin = 'anonymous';
-
-      const timeout = setTimeout(() => {
-        reject(Error('Video load timed out — codec may be unsupported (try MP4 H.264 or WebM)'));
-      }, 15000);
-
-      videoEl.onloadeddata = () => {
-        clearTimeout(timeout);
-
-        state.bgMedia = {
-          type: 'video',
-          el: videoEl,
-          url,
-          width: videoEl.videoWidth,
-          height: videoEl.videoHeight,
-        };
-
-        resolve(state.bgMedia);
-      };
-
-      videoEl.onerror = () => {
-        clearTimeout(timeout);
-
-        const code = videoEl.error?.code;
-        const map = {
-          1: 'aborted',
-          2: 'network error',
-          3: 'decode error (unsupported codec — try MP4 H.264)',
-          4: 'format not supported by this browser',
-        };
-
-        reject(Error('Video failed: ' + (map[code] || 'unknown error')));
-      };
-
-      videoEl.src = url;
-      videoEl.load();
+      return;
     }
+
+    // Video path
+    if (videoEl) {
+      try { videoEl.pause(); } catch {}
+      videoEl.remove();
+      videoEl = null;
+    }
+
+    videoEl = document.createElement('video');
+    videoEl.setAttribute('playsinline', '');
+    videoEl.setAttribute('webkit-playsinline', '');
+    videoEl.setAttribute('muted', '');
+    videoEl.muted = true;
+    videoEl.loop = true;
+    videoEl.playsInline = true;
+    videoEl.preload = 'auto';
+    videoEl.crossOrigin = 'anonymous';
+
+    const timeout = setTimeout(() => {
+      reject(Error('Video load timed out — codec may be unsupported (MOV/MP4 H.264 recommended)'));
+    }, 20000);
+
+    videoEl.onloadeddata = () => {
+      clearTimeout(timeout);
+      state.bgMedia = {
+        type: 'video',
+        el: videoEl,
+        url,
+        width: videoEl.videoWidth,
+        height: videoEl.videoHeight,
+      };
+      resolve(state.bgMedia);
+    };
+
+    videoEl.onerror = () => {
+      clearTimeout(timeout);
+      const code = videoEl.error?.code;
+      const map = {
+        1: 'aborted',
+        2: 'network error',
+        3: 'decode error (unsupported codec — try H.264 MP4 or WebM)',
+        4: 'format not supported by this browser (some MOV/HEVC variants may not play on this device)',
+      };
+      reject(Error('Video failed: ' + (map[code] || 'unknown')));
+    };
+
+    videoEl.src = url;
+    videoEl.load();
   });
 }
 
