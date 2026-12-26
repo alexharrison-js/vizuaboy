@@ -16,13 +16,20 @@ async function wavBlob() {
   const selected = activeAudio();
   if (!selected.length) return null;
 
+  // Only AudioBuffer sources can be rendered offline
+  const bufferSources = selected.filter(s => s.buffer);
+  if (!bufferSources.length) {
+    console.warn('[vizuaboy] wavBlob: no AudioBuffer sources (iOS media element path)');
+    return null;
+  }
+
   const sr = 48000;
-  const dur = Math.max(...selected.map(s => s.buffer.duration));
+  const dur = Math.max(...bufferSources.map(s => s.buffer.duration));
   const len = Math.ceil(dur * sr);
   const channels = 2;
   const off = new OfflineAudioContext(channels, len, sr);
 
-  for (const s of selected) {
+  for (const s of bufferSources) {
     const src = off.createBufferSource();
     const g = off.createGain();
     src.buffer = s.buffer;
@@ -91,11 +98,9 @@ export async function exportBundle() {
   try {
     const duration = Math.max(getDuration(), 0.1);
 
-    // Build video stream from canvas at chosen fps
     const canvas = getCanvas();
     const stream = canvas.captureStream(state.fps);
 
-    // Attach live audio destination stream
     if (state.embedAudio) {
       const audioStream = getOutputStream();
       audioStream.getAudioTracks().forEach(t => stream.addTrack(t));
@@ -118,10 +123,8 @@ export async function exportBundle() {
     const chunks = [];
     recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
 
-    const prevOffset = 0;
     setOffset(0);
     state.phase = 0;
-
     syncBackgroundPlayback(true, 0);
     if (state.bgMedia?.type === 'video') {
       try { state.bgMedia.el.currentTime = 0; } catch {}
@@ -147,14 +150,12 @@ export async function exportBundle() {
     });
 
     stop(true);
-    setOffset(prevOffset);
 
     progress.value = 0.75;
     status.textContent = 'Packaging export…';
 
     const videoBlob = new Blob(chunks, { type: mime });
 
-    // If user only wants single social file (no WAV), download the WebM directly
     if (!state.includeWav) {
       const a = document.createElement('a');
       const url = URL.createObjectURL(videoBlob);
@@ -167,7 +168,6 @@ export async function exportBundle() {
       return { ok: true, filename: 'vizuaboy-social.webm' };
     }
 
-    // Otherwise package video + WAV into ZIP
     const wav = await wavBlob();
     const files = [
       { name: 'vizuaboy-social.webm', bytes: await videoBlob.arrayBuffer() },
