@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=7">
+<link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
 
@@ -49,14 +49,9 @@
   }
 
   try {
-    if (localStorage.getItem(STORAGE_KEY) === '1') {
-      setCollapsed(true);
-    } else {
-      setCollapsed(false);
-    }
-  } catch (e) {
-    setCollapsed(false);
-  }
+    if (localStorage.getItem(STORAGE_KEY) === '1') setCollapsed(true);
+    else setCollapsed(false);
+  } catch (e) { setCollapsed(false); }
 
   toggle.addEventListener('click', function () {
     var currentlyCollapsed = wrap.style.display === 'none';
@@ -77,9 +72,7 @@
     while (lines.length > 60) lines.shift();
     if (body) body.textContent = lines.join('\n');
     if (countEl) countEl.textContent = lines.length + ' lines';
-    if (wrap.style.display === 'none') {
-      toggle.style.borderColor = '#ffcc00';
-    }
+    if (wrap.style.display === 'none') toggle.style.borderColor = '#ffcc00';
     try { console.log('[vizuaboy diag]', msg); } catch (e) {}
   }
 
@@ -112,6 +105,8 @@
     diag('canvas.captureStream available: ' + (!!document.getElementById('visual') && typeof document.getElementById('visual').captureStream === 'function'));
     diag('MediaStreamTrackGenerator available: ' + (typeof window.MediaStreamTrackGenerator !== 'undefined'));
     diag('VideoFrame available: ' + (typeof window.VideoFrame !== 'undefined'));
+    diag('navigator.share available: ' + (typeof navigator.share === 'function'));
+    diag('navigator.canShare available: ' + (typeof navigator.canShare === 'function'));
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', checkDom);
@@ -153,7 +148,7 @@
 
   var missing = [];
   Promise.all(EXPECTED.map(function (path) {
-    return fetch(path + '?v=7', { cache: 'no-store' }).then(function (res) {
+    return fetch(path + '?v=8', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
     }).catch(function (err) {
       missing.push(path + ' -> ' + (err.message || 'fetch failed'));
@@ -207,6 +202,7 @@
 
     <div class="transport">
       <button class="hot" id="export">⬇ EXPORT VIDEO + AUDIO</button>
+      <button id="savePhotos">📷 SAVE TO PHOTOS</button>
       <button id="snapshot">▧ PNG FRAME</button>
       <button id="fullscreen">⛶ FULLSCREEN</button>
       <span class="time" id="status">Load audio to begin</span>
@@ -355,7 +351,8 @@
         <div class="field"><label>VISUAL TITLE</label><input id="title" type="text" value="SEQUENCE / VISUAL"></div>
         <label class="check"><input type="checkbox" id="includeAudio" checked> Embed audio in video</label>
         <label class="check"><input type="checkbox" id="separateAudio" checked> Include separate WAV mix</label>
-        <div class="small">Export creates a ZIP containing the video and (optionally) a WAV mix. Video is WebM for broad browser support.</div>
+        <label class="check"><input type="checkbox" id="saveToPhotos"> Save to Photos (iPhone) — use share sheet instead of ZIP</label>
+        <div class="small">On iPhone, "Save to Photos" opens the native share sheet so you can save the video directly to your Photos library. ZIP export is for desktop or if you need the WAV separately.</div>
       </div>
     </div>
   </aside>
@@ -366,6 +363,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=7"></script>
+<script type="module" src="./src/main.js?v=8"></script>
 </body>
 </html>
