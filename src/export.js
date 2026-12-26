@@ -32,7 +32,7 @@ async function wavBlob() {
 
   const bufferSources = selected.filter(s => s.buffer);
   if (!bufferSources.length) {
-    diag('wavBlob: no AudioBuffer sources (iOS media element path) — skipping WAV');
+    diag('wavBlob: no AudioBuffer sources — skipping WAV');
     return null;
   }
 
@@ -92,22 +92,13 @@ async function wavBlob() {
 }
 
 function pickMimeType(preferMP4 = false) {
-  const mp4 = [
-    'video/mp4;codecs=avc1,mp4a.40.2',
-    'video/mp4',
-  ];
-  const webm = [
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm',
-  ];
+  const mp4 = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4'];
+  const webm = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   const order = preferMP4 ? [...mp4, ...webm] : [...webm, ...mp4];
 
   for (const m of order) {
     try {
-      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) {
-        return m;
-      }
+      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) return m;
     } catch (e) {}
   }
   return null;
@@ -115,7 +106,6 @@ function pickMimeType(preferMP4 = false) {
 
 async function exportWithCaptureStream({ canvas, duration, mime }) {
   diag('using canvas.captureStream path');
-
   const stream = canvas.captureStream(state.fps);
   if (state.embedAudio) {
     const audioStream = getOutputStream();
@@ -147,7 +137,6 @@ async function exportWithCaptureStream({ canvas, duration, mime }) {
 
     recorder.onerror = e => { clearTimeout(timeout); reject(e.error || Error('Recorder error')); };
     recorder.onstop = () => { clearTimeout(timeout); resolve(); };
-
     recorder.start(250);
   });
 
@@ -157,13 +146,10 @@ async function exportWithCaptureStream({ canvas, duration, mime }) {
 
 async function exportWithTrackGenerator({ canvas, duration, mime }) {
   diag('using MediaStreamTrackGenerator + VideoFrame fallback (iOS path)');
-
   const TS = window.MediaStreamTrackGenerator || window.webkitMediaStreamTrackGenerator;
   const VF = window.VideoFrame || window.webkitVideoFrame;
 
-  if (!TS || !VF) {
-    throw Error('MediaStreamTrackGenerator/VideoFrame not available in this browser.');
-  }
+  if (!TS || !VF) throw Error('MediaStreamTrackGenerator/VideoFrame not available in this browser.');
 
   const generator = new TS({ kind: 'video' });
   const writer = generator.writable.getWriter();
@@ -217,7 +203,6 @@ async function exportWithTrackGenerator({ canvas, duration, mime }) {
     if (done) return;
 
     const elapsed = performance.now() - startTime;
-
     if (elapsed >= durationMs) {
       done = true;
       diag(`track generator finished: ${writtenFrames} frames written in ${Math.round(elapsed)}ms`);
@@ -237,13 +222,9 @@ async function exportWithTrackGenerator({ canvas, duration, mime }) {
         frame.close();
         writtenFrames++;
         lastFrameTime = elapsed;
-        if (writtenFrames % 30 === 0) {
-          diag(`frames written: ${writtenFrames} @ ${Math.round(elapsed)}ms`);
-        }
+        if (writtenFrames % 30 === 0) diag(`frames written: ${writtenFrames} @ ${Math.round(elapsed)}ms`);
       } catch (err) {
-        if (writtenFrames % 30 === 0) {
-          diag('frame write warning: ' + (err?.message || err));
-        }
+        if (writtenFrames % 30 === 0) diag('frame write warning: ' + (err?.message || err));
       }
     }
 
@@ -251,7 +232,6 @@ async function exportWithTrackGenerator({ canvas, duration, mime }) {
   };
 
   requestAnimationFrame(renderFrame);
-
   await stopped;
   stop(true);
 
@@ -259,10 +239,6 @@ async function exportWithTrackGenerator({ canvas, duration, mime }) {
   return new Blob(chunks, { type: mime });
 }
 
-/**
- * Core recorder used by both exportBundle and exportToPhotos.
- * Returns { blob, mime, ext } or throws.
- */
 async function recordVideo({ preferMP4 = false } = {}) {
   const canvas = findCanvas();
   if (!canvas) throw Error('Canvas element #visual not found in DOM. Reload the page.');
@@ -287,10 +263,128 @@ async function recordVideo({ preferMP4 = false } = {}) {
   return { blob, mime, ext };
 }
 
+/* ─────────────────────────────────────────────────────────────
+   SHARE SHEET HELPERS
+
+   iOS requires navigator.share() to be called from a real user gesture
+   (a direct tap). If we call it after a long recording has run, iOS may
+   reject with NotAllowedError. When that happens we surface a modal
+   with a big "SAVE TO PHOTOS" button — the tap on THAT button is the
+   fresh gesture we need.
+   ───────────────────────────────────────────────────────────── */
+
+function showShareModal(file, onDone) {
+  // Remove any existing modal
+  const existing = document.getElementById('vizuaboy-share-modal');
+  if (existing) existing.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'vizuaboy-share-modal';
+  modal.style.cssText = `
+    position:fixed;inset:0;z-index:100000;
+    background:rgba(0,0,0,0.85);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:24px;gap:18px;
+    font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
+    color:#f0eee9;
+  `;
+
+  const title = document.createElement('div');
+  title.textContent = 'VIDEO READY';
+  title.style.cssText = 'font-size:16px;font-weight:bold;letter-spacing:.14em;color:#b8f36b;';
+
+  const filename = document.createElement('div');
+  filename.textContent = file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(1) + ' MB';
+  filename.style.cssText = 'font-size:11px;color:#858994;';
+
+  const info = document.createElement('div');
+  info.textContent = 'Tap below to open the iOS share sheet, then choose "Save Video" to write to your Photos library.';
+  info.style.cssText = 'max-width:320px;text-align:center;font-size:12px;line-height:1.5;';
+
+  const btn = document.createElement('button');
+  btn.textContent = '📷 SAVE TO PHOTOS';
+  btn.style.cssText = `
+    padding:16px 32px;font-size:15px;font-weight:bold;letter-spacing:.1em;
+    background:#ff6047;color:#171717;border:0;border-radius:8px;cursor:pointer;
+    min-width:240px;font-family:inherit;
+  `;
+
+  const dlBtn = document.createElement('button');
+  dlBtn.textContent = '⬇ DOWNLOAD TO FILES INSTEAD';
+  dlBtn.style.cssText = `
+    padding:12px 24px;font-size:12px;letter-spacing:.08em;
+    background:none;color:#d7d7e6;border:1px solid #383b46;border-radius:8px;
+    cursor:pointer;font-family:inherit;
+  `;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.textContent = '✕ Cancel';
+  closeBtn.style.cssText = `
+    padding:8px 16px;font-size:11px;
+    background:none;color:#858994;border:0;cursor:pointer;font-family:inherit;
+  `;
+
+  btn.onclick = async () => {
+    // Fresh user gesture → share sheet is allowed
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: file.name });
+        modal.remove();
+        if (onDone) onDone({ shared: true });
+        return;
+      }
+      // No canShare check possible — just try
+      await navigator.share({ files: [file], title: file.name });
+      modal.remove();
+      if (onDone) onDone({ shared: true });
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        diag('share sheet cancelled by user');
+        if (onDone) onDone({ cancelled: true });
+        return;
+      }
+      diag('fresh-gesture share still failed: ' + (err?.message || err));
+      // Final fallback: download
+      triggerDownload(file);
+      modal.remove();
+      if (onDone) onDone({ downloaded: true });
+    }
+  };
+
+  dlBtn.onclick = () => {
+    triggerDownload(file);
+    modal.remove();
+    if (onDone) onDone({ downloaded: true });
+  };
+
+  closeBtn.onclick = () => {
+    modal.remove();
+    if (onDone) onDone({ cancelled: true });
+  };
+
+  modal.append(title, filename, info, btn, dlBtn, closeBtn);
+  document.body.appendChild(modal);
+}
+
+function triggerDownload(blobOrFile) {
+  const a = document.createElement('a');
+  const url = URL.createObjectURL(blobOrFile);
+  a.href = url;
+  a.download = blobOrFile.name || 'vizuaboy-social.mp4';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 /**
- * SAVE TO PHOTOS: record video + audio, then open the iOS native share
- * sheet so the user can pick "Save Video" which writes directly to Photos.
- * Falls back to a download if navigator.share is unavailable.
+ * SAVE TO PHOTOS: record video + audio, then open the iOS share sheet.
+ *
+ * Flow:
+ *  1. Try navigator.share right after recording finishes.
+ *  2. If that fails (gesture timed out), show a modal with a big
+ *     "SAVE TO PHOTOS" button. The tap on that button is a fresh gesture
+ *     and reliably opens the share sheet on iOS.
+ *  3. If share isn't available at all, the modal's "Download to Files"
+ *     button lets the user save manually.
  */
 export async function exportToPhotos() {
   diag('exportToPhotos clicked');
@@ -319,58 +413,71 @@ export async function exportToPhotos() {
     const filename = 'vizuaboy-social.' + ext;
     const mime = ext === 'mp4' ? 'video/mp4' : 'video/webm';
     const file = new File([blob], filename, { type: mime });
+    diag(`file created: ${filename}, ${(file.size / (1024 * 1024)).toFixed(2)} MB, type=${mime}`);
 
-    // Try native share sheet first — this is the iOS "Save Video" path
-    let shared = false;
+    // Step 1: try navigator.share right now
     if (typeof navigator.share === 'function') {
-      let canShare = true;
+      let tried = false;
+      let canShareResult = null;
+
       if (typeof navigator.canShare === 'function') {
         try {
-          canShare = navigator.canShare({ files: [file] });
+          canShareResult = navigator.canShare({ files: [file] });
+          diag('navigator.canShare({files}) = ' + canShareResult);
         } catch (e) {
           diag('canShare threw: ' + (e?.message || e));
-          canShare = false;
         }
       }
-      diag('navigator.share available, canShare=' + canShare);
 
-      if (canShare) {
+      if (canShareResult !== false) {
+        tried = true;
         try {
           await navigator.share({
             files: [file],
             title: state.title || 'Vizuaboy',
             text: 'Vizuaboy visualizer export',
           });
-          shared = true;
-          diag('share sheet completed (user picked Save Video or dismissed)');
+          diag('share sheet completed');
           if (status) status.textContent = 'Shared · check Photos or Files';
+          if (progress) progress.value = 1;
+          return { ok: true, filename, shared: true };
         } catch (err) {
-          // AbortError = user cancelled the share sheet — not an error
           if (err && err.name === 'AbortError') {
             diag('share sheet cancelled by user');
             if (status) status.textContent = 'Share cancelled';
+            if (progress) progress.value = 1;
             return { ok: false, cancelled: true };
           }
-          diag('share failed: ' + (err?.message || err));
-          // fall through to download fallback
+          diag('direct share failed: ' + (err?.name || '') + ' ' + (err?.message || err));
+          // Fall through to modal
         }
       }
+
+      // Step 2: show modal so the user can tap a fresh gesture
+      diag('opening share modal for fresh gesture');
+      if (progress) progress.value = 1;
+      if (status) status.textContent = 'Tap "SAVE TO PHOTOS" to open the iOS share sheet';
+      showShareModal(file, result => {
+        if (result.shared) {
+          if (status) status.textContent = 'Shared · check Photos or Files';
+        } else if (result.downloaded) {
+          if (status) status.textContent = 'Saved file · ' + filename + ' (open Files to save to Photos)';
+        } else if (result.cancelled) {
+          if (status) status.textContent = 'Share cancelled';
+        }
+      });
+      return { ok: true, filename, modal: true };
     }
 
-    if (!shared) {
-      diag('falling back to download path');
-      const a = document.createElement('a');
-      const url = URL.createObjectURL(blob);
-      a.href = url;
-      a.download = filename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      if (status) status.textContent = 'Saved file · ' + filename + ' (open Files to save to Photos)';
-      diag('download triggered: ' + filename);
-    }
-
+    // Step 3: no share API at all — modal with download-only
+    diag('navigator.share unavailable — showing download-only modal');
     if (progress) progress.value = 1;
-    return { ok: true, filename, shared };
+    showShareModal(file, result => {
+      if (result.downloaded) {
+        if (status) status.textContent = 'Saved file · ' + filename + ' (open Files to save to Photos)';
+      }
+    });
+    return { ok: true, filename, modal: true };
   } catch (err) {
     const msg = err?.message || String(err);
     if (status) status.textContent = 'Photos export error: ' + msg;
@@ -384,8 +491,8 @@ export async function exportToPhotos() {
 }
 
 /**
- * EXPORT VIDEO + AUDIO button: respects state.saveToPhotos.
- * When saveToPhotos is true → delegates to exportToPhotos (share sheet, no ZIP).
+ * EXPORT VIDEO + AUDIO: respects state.saveToPhotos.
+ * When saveToPhotos is true → delegates to exportToPhotos.
  * When false → ZIP with video + WAV (or single video if includeWav is off).
  */
 export async function exportBundle() {
