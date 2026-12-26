@@ -9,12 +9,6 @@ function diag(msg) {
   if (typeof window.vizuaboyDiag === 'function') window.vizuaboyDiag('EXPORT: ' + msg);
 }
 
-/**
- * Always find the canvas. Direct DOM lookup first, engine lookup second.
- * This fixes the case where visual-engine's internal `canvas` var was never
- * assigned (e.g. initVisual threw before the assignment, or the module was
- * reloaded).
- */
 function findCanvas() {
   const direct = document.getElementById('visual');
   if (direct && direct.getContext) return direct;
@@ -25,10 +19,7 @@ function findCanvas() {
 
 export function snapshot() {
   const canvas = findCanvas();
-  if (!canvas) {
-    diag('snapshot: no canvas found');
-    return;
-  }
+  if (!canvas) { diag('snapshot: no canvas found'); return; }
   const a = document.createElement('a');
   a.download = 'vizuaboy-frame.png';
   a.href = canvas.toDataURL('image/png');
@@ -100,15 +91,19 @@ async function wavBlob() {
   return new Blob([ab], { type: 'audio/wav' });
 }
 
-function pickMimeType() {
-  const candidates = [
+function pickMimeType(preferMP4 = false) {
+  const mp4 = [
     'video/mp4;codecs=avc1,mp4a.40.2',
     'video/mp4',
+  ];
+  const webm = [
     'video/webm;codecs=vp9,opus',
     'video/webm;codecs=vp8,opus',
     'video/webm',
   ];
-  for (const m of candidates) {
+  const order = preferMP4 ? [...mp4, ...webm] : [...webm, ...mp4];
+
+  for (const m of order) {
     try {
       if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) {
         return m;
@@ -124,9 +119,7 @@ async function exportWithCaptureStream({ canvas, duration, mime }) {
   const stream = canvas.captureStream(state.fps);
   if (state.embedAudio) {
     const audioStream = getOutputStream();
-    if (audioStream) {
-      audioStream.getAudioTracks().forEach(t => stream.addTrack(t));
-    }
+    if (audioStream) audioStream.getAudioTracks().forEach(t => stream.addTrack(t));
   }
 
   const recorder = new MediaRecorder(stream, {
@@ -152,14 +145,8 @@ async function exportWithCaptureStream({ canvas, duration, mime }) {
       if (recorder.state === 'recording') recorder.stop();
     }, Math.min(duration, 600) * 1000);
 
-    recorder.onerror = e => {
-      clearTimeout(timeout);
-      reject(e.error || Error('Recorder error'));
-    };
-    recorder.onstop = () => {
-      clearTimeout(timeout);
-      resolve();
-    };
+    recorder.onerror = e => { clearTimeout(timeout); reject(e.error || Error('Recorder error')); };
+    recorder.onstop = () => { clearTimeout(timeout); resolve(); };
 
     recorder.start(250);
   });
@@ -184,9 +171,7 @@ async function exportWithTrackGenerator({ canvas, duration, mime }) {
   const tracks = [generator];
   if (state.embedAudio) {
     const audioStream = getOutputStream();
-    if (audioStream) {
-      audioStream.getAudioTracks().forEach(t => tracks.push(t));
-    }
+    if (audioStream) audioStream.getAudioTracks().forEach(t => tracks.push(t));
   }
 
   const stream = new MediaStream(tracks);
@@ -274,11 +259,144 @@ async function exportWithTrackGenerator({ canvas, duration, mime }) {
   return new Blob(chunks, { type: mime });
 }
 
-export async function exportBundle() {
-  diag('export clicked');
+/**
+ * Core recorder used by both exportBundle and exportToPhotos.
+ * Returns { blob, mime, ext } or throws.
+ */
+async function recordVideo({ preferMP4 = false } = {}) {
+  const canvas = findCanvas();
+  if (!canvas) throw Error('Canvas element #visual not found in DOM. Reload the page.');
+
+  const duration = Math.max(getDuration(), 0.1);
+  diag(`recording: duration=${duration.toFixed(2)}s, fps=${state.fps}, quality=${state.qualityMbps}Mbps, preferMP4=${preferMP4}`);
+
+  const mime = pickMimeType(preferMP4);
+  if (!mime) throw Error('This browser does not support any MediaRecorder video format.');
+  diag('mime type: ' + mime);
+
+  const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+
+  let blob;
+  if (typeof canvas.captureStream === 'function') {
+    blob = await exportWithCaptureStream({ canvas, duration, mime });
+  } else {
+    blob = await exportWithTrackGenerator({ canvas, duration, mime });
+  }
+
+  diag(`video blob ready: ${(blob.size / (1024 * 1024)).toFixed(2)} MB (.${ext})`);
+  return { blob, mime, ext };
+}
+
+/**
+ * SAVE TO PHOTOS: record video + audio, then open the iOS native share
+ * sheet so the user can pick "Save Video" which writes directly to Photos.
+ * Falls back to a download if navigator.share is unavailable.
+ */
+export async function exportToPhotos() {
+  diag('exportToPhotos clicked');
 
   if (!activeAudio().length) {
-    diag('export: no audio loaded');
+    diag('exportToPhotos: no audio loaded');
+    return { error: 'Load at least one audio file before exporting' };
+  }
+
+  if (state.playing) stop(false);
+  ensureAudio();
+
+  const btn = document.getElementById('savePhotos');
+  const progress = document.getElementById('progress');
+  const status = document.getElementById('status');
+
+  if (btn) btn.disabled = true;
+  if (progress) { progress.style.display = 'block'; progress.value = 0.05; }
+  if (status) status.textContent = 'Recording for Photos…';
+
+  try {
+    const { blob, ext } = await recordVideo({ preferMP4: true });
+    if (progress) progress.value = 0.85;
+    if (status) status.textContent = 'Preparing share sheet…';
+
+    const filename = 'vizuaboy-social.' + ext;
+    const mime = ext === 'mp4' ? 'video/mp4' : 'video/webm';
+    const file = new File([blob], filename, { type: mime });
+
+    // Try native share sheet first — this is the iOS "Save Video" path
+    let shared = false;
+    if (typeof navigator.share === 'function') {
+      let canShare = true;
+      if (typeof navigator.canShare === 'function') {
+        try {
+          canShare = navigator.canShare({ files: [file] });
+        } catch (e) {
+          diag('canShare threw: ' + (e?.message || e));
+          canShare = false;
+        }
+      }
+      diag('navigator.share available, canShare=' + canShare);
+
+      if (canShare) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: state.title || 'Vizuaboy',
+            text: 'Vizuaboy visualizer export',
+          });
+          shared = true;
+          diag('share sheet completed (user picked Save Video or dismissed)');
+          if (status) status.textContent = 'Shared · check Photos or Files';
+        } catch (err) {
+          // AbortError = user cancelled the share sheet — not an error
+          if (err && err.name === 'AbortError') {
+            diag('share sheet cancelled by user');
+            if (status) status.textContent = 'Share cancelled';
+            return { ok: false, cancelled: true };
+          }
+          diag('share failed: ' + (err?.message || err));
+          // fall through to download fallback
+        }
+      }
+    }
+
+    if (!shared) {
+      diag('falling back to download path');
+      const a = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      if (status) status.textContent = 'Saved file · ' + filename + ' (open Files to save to Photos)';
+      diag('download triggered: ' + filename);
+    }
+
+    if (progress) progress.value = 1;
+    return { ok: true, filename, shared };
+  } catch (err) {
+    const msg = err?.message || String(err);
+    if (status) status.textContent = 'Photos export error: ' + msg;
+    console.error('[vizuaboy] photos export error:', err);
+    diag('PHOTOS EXPORT ERROR: ' + msg);
+    return { error: msg };
+  } finally {
+    if (btn) btn.disabled = false;
+    setTimeout(() => { if (progress) progress.style.display = 'none'; }, 1500);
+  }
+}
+
+/**
+ * EXPORT VIDEO + AUDIO button: respects state.saveToPhotos.
+ * When saveToPhotos is true → delegates to exportToPhotos (share sheet, no ZIP).
+ * When false → ZIP with video + WAV (or single video if includeWav is off).
+ */
+export async function exportBundle() {
+  diag('exportBundle clicked (saveToPhotos=' + state.saveToPhotos + ')');
+
+  if (state.saveToPhotos) {
+    return exportToPhotos();
+  }
+
+  if (!activeAudio().length) {
+    diag('exportBundle: no audio loaded');
     return { error: 'Load at least one audio file before exporting' };
   }
 
@@ -290,44 +408,16 @@ export async function exportBundle() {
   const status = document.getElementById('status');
 
   if (btn) btn.disabled = true;
-  if (progress) {
-    progress.style.display = 'block';
-    progress.value = 0.05;
-  }
+  if (progress) { progress.style.display = 'block'; progress.value = 0.05; }
   if (status) status.textContent = 'Preparing export…';
 
   try {
-    const canvas = findCanvas();
-    if (!canvas) {
-      throw Error('Canvas element #visual not found in DOM. Reload the page.');
-    }
-
-    diag(`canvas found: ${canvas.width}x${canvas.height}`);
-
-    const duration = Math.max(getDuration(), 0.1);
-    diag(`duration=${duration.toFixed(2)}s, fps=${state.fps}, quality=${state.qualityMbps}Mbps`);
-
-    const mime = pickMimeType();
-    if (!mime) {
-      throw Error('This browser does not support any MediaRecorder video format. Try desktop Chrome or Edge.');
-    }
-    diag('mime type: ' + mime);
-
-    let videoBlob;
-    if (typeof canvas.captureStream === 'function') {
-      if (status) status.textContent = 'Recording ' + duration.toFixed(1) + 's…';
-      videoBlob = await exportWithCaptureStream({ canvas, duration, mime });
-    } else {
-      if (status) status.textContent = 'Recording ' + duration.toFixed(1) + 's (iOS mode)…';
-      videoBlob = await exportWithTrackGenerator({ canvas, duration, mime });
-    }
-
+    const { blob: videoBlob, ext } = await recordVideo({ preferMP4: false });
     if (progress) progress.value = 0.75;
     if (status) status.textContent = 'Packaging export…';
 
-    const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
     const videoFilename = 'vizuaboy-social.' + ext;
-    diag(`video blob ready: ${(videoBlob.size / (1024 * 1024)).toFixed(2)} MB → ${videoFilename}`);
+    diag(`video blob → ${videoFilename}`);
 
     if (!state.includeWav) {
       const a = document.createElement('a');
