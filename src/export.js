@@ -265,105 +265,10 @@ async function recordVideo({ preferMP4 = false } = {}) {
 
 /* ─────────────────────────────────────────────────────────────
    SHARE SHEET HELPERS
-
-   iOS requires navigator.share() to be called from a real user gesture
-   (a direct tap). If we call it after a long recording has run, iOS may
-   reject with NotAllowedError. When that happens we surface a modal
-   with a big "SAVE TO PHOTOS" button — the tap on THAT button is the
-   fresh gesture we need.
    ───────────────────────────────────────────────────────────── */
 
-function showShareModal(file, onDone) {
-  // Remove any existing modal
-  const existing = document.getElementById('vizuaboy-share-modal');
-  if (existing) existing.remove();
-
-  const modal = document.createElement('div');
-  modal.id = 'vizuaboy-share-modal';
-  modal.style.cssText = `
-    position:fixed;inset:0;z-index:100000;
-    background:rgba(0,0,0,0.85);
-    display:flex;flex-direction:column;align-items:center;justify-content:center;
-    padding:24px;gap:18px;
-    font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
-    color:#f0eee9;
-  `;
-
-  const title = document.createElement('div');
-  title.textContent = 'VIDEO READY';
-  title.style.cssText = 'font-size:16px;font-weight:bold;letter-spacing:.14em;color:#b8f36b;';
-
-  const filename = document.createElement('div');
-  filename.textContent = file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(1) + ' MB';
-  filename.style.cssText = 'font-size:11px;color:#858994;';
-
-  const info = document.createElement('div');
-  info.textContent = 'Tap below to open the iOS share sheet, then choose "Save Video" to write to your Photos library.';
-  info.style.cssText = 'max-width:320px;text-align:center;font-size:12px;line-height:1.5;';
-
-  const btn = document.createElement('button');
-  btn.textContent = '📷 SAVE TO PHOTOS';
-  btn.style.cssText = `
-    padding:16px 32px;font-size:15px;font-weight:bold;letter-spacing:.1em;
-    background:#ff6047;color:#171717;border:0;border-radius:8px;cursor:pointer;
-    min-width:240px;font-family:inherit;
-  `;
-
-  const dlBtn = document.createElement('button');
-  dlBtn.textContent = '⬇ DOWNLOAD TO FILES INSTEAD';
-  dlBtn.style.cssText = `
-    padding:12px 24px;font-size:12px;letter-spacing:.08em;
-    background:none;color:#d7d7e6;border:1px solid #383b46;border-radius:8px;
-    cursor:pointer;font-family:inherit;
-  `;
-
-  const closeBtn = document.createElement('button');
-  closeBtn.textContent = '✕ Cancel';
-  closeBtn.style.cssText = `
-    padding:8px 16px;font-size:11px;
-    background:none;color:#858994;border:0;cursor:pointer;font-family:inherit;
-  `;
-
-  btn.onclick = async () => {
-    // Fresh user gesture → share sheet is allowed
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: file.name });
-        modal.remove();
-        if (onDone) onDone({ shared: true });
-        return;
-      }
-      // No canShare check possible — just try
-      await navigator.share({ files: [file], title: file.name });
-      modal.remove();
-      if (onDone) onDone({ shared: true });
-    } catch (err) {
-      if (err && err.name === 'AbortError') {
-        diag('share sheet cancelled by user');
-        if (onDone) onDone({ cancelled: true });
-        return;
-      }
-      diag('fresh-gesture share still failed: ' + (err?.message || err));
-      // Final fallback: download
-      triggerDownload(file);
-      modal.remove();
-      if (onDone) onDone({ downloaded: true });
-    }
-  };
-
-  dlBtn.onclick = () => {
-    triggerDownload(file);
-    modal.remove();
-    if (onDone) onDone({ downloaded: true });
-  };
-
-  closeBtn.onclick = () => {
-    modal.remove();
-    if (onDone) onDone({ cancelled: true });
-  };
-
-  modal.append(title, filename, info, btn, dlBtn, closeBtn);
-  document.body.appendChild(modal);
+function isIOSChrome() {
+  return /CriOS/.test(navigator.userAgent);
 }
 
 function triggerDownload(blobOrFile) {
@@ -376,15 +281,107 @@ function triggerDownload(blobOrFile) {
 }
 
 /**
+ * Fallback modal with:
+ *  - Inline <video> preview (long-pressable on iOS → "Save Video")
+ *  - "SAVE TO PHOTOS" button (fresh gesture → share sheet)
+ *  - "DOWNLOAD TO FILES" button
+ */
+function showShareModal(file, onDone) {
+  const existing = document.getElementById('vizuaboy-share-modal');
+  if (existing) existing.remove();
+
+  const blobUrl = URL.createObjectURL(file);
+
+  const modal = document.createElement('div');
+  modal.id = 'vizuaboy-share-modal';
+  modal.style.cssText = `
+    position:fixed;inset:0;z-index:100000;
+    background:rgba(0,0,0,0.92);
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+    padding:24px 16px;gap:14px;overflow:auto;
+    font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
+    color:#f0eee9;
+  `;
+
+  const title = document.createElement('div');
+  title.textContent = 'VIDEO READY';
+  title.style.cssText = 'font-size:16px;font-weight:bold;letter-spacing:.14em;color:#b8f36b;margin-top:12px;';
+
+  const filename = document.createElement('div');
+  filename.textContent = file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(1) + ' MB';
+  filename.style.cssText = 'font-size:11px;color:#858994;';
+
+  // Inline video preview — long-press on iOS gives "Save Video" natively
+  const video = document.createElement('video');
+  video.src = blobUrl;
+  video.controls = true;
+  video.playsInline = true;
+  video.setAttribute('playsinline', '');
+  video.style.cssText = 'max-width:min(320px,90vw);max-height:40vh;background:#000;border:1px solid #383b46;border-radius:6px;';
+
+  const hint = document.createElement('div');
+  hint.textContent = 'Long-press the video above → "Save Video" to add directly to Photos, OR tap below for the share sheet.';
+  hint.style.cssText = 'max-width:340px;text-align:center;font-size:11px;color:#858994;line-height:1.5;';
+
+  const btn = document.createElement('button');
+  btn.textContent = '📷 OPEN SHARE SHEET → SAVE VIDEO';
+  btn.style.cssText = `
+    padding:16px 24px;font-size:14px;font-weight:bold;letter-spacing:.06em;
+    background:#ff6047;color:#171717;border:0;border-radius:8px;cursor:pointer;
+    min-width:260px;font-family:inherit;
+  `;
+
+  const dlBtn = document.createElement('button');
+  dlBtn.textContent = '⬇ DOWNLOAD TO FILES INSTEAD';
+  dlBtn.style.cssText = `
+    padding:12px 24px;font-size:11px;letter-spacing:.08em;
+    background:none;color:#d7d7e6;border:1px solid #383b46;border-radius:8px;
+    cursor:pointer;font-family:inherit;
+  `;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.textContent = '✕ Cancel';
+  closeBtn.style.cssText = `
+    padding:8px 16px;font-size:11px;
+    background:none;color:#858994;border:0;cursor:pointer;font-family:inherit;
+  `;
+
+  btn.onclick = async () => {
+    try {
+      await navigator.share({ files: [file], title: file.name });
+      diag('share sheet from modal completed');
+      modal.remove();
+      URL.revokeObjectURL(blobUrl);
+      if (onDone) onDone({ shared: true });
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        diag('share cancelled');
+        return;
+      }
+      diag('modal share failed: ' + (err?.message || err));
+      // Leave the modal open so the user can long-press the inline video
+    }
+  };
+
+  dlBtn.onclick = () => {
+    triggerDownload(file);
+    modal.remove();
+    URL.revokeObjectURL(blobUrl);
+    if (onDone) onDone({ downloaded: true });
+  };
+
+  closeBtn.onclick = () => {
+    modal.remove();
+    URL.revokeObjectURL(blobUrl);
+    if (onDone) onDone({ cancelled: true });
+  };
+
+  modal.append(title, filename, video, hint, btn, dlBtn, closeBtn);
+  document.body.appendChild(modal);
+}
+
+/**
  * SAVE TO PHOTOS: record video + audio, then open the iOS share sheet.
- *
- * Flow:
- *  1. Try navigator.share right after recording finishes.
- *  2. If that fails (gesture timed out), show a modal with a big
- *     "SAVE TO PHOTOS" button. The tap on that button is a fresh gesture
- *     and reliably opens the share sheet on iOS.
- *  3. If share isn't available at all, the modal's "Download to Files"
- *     button lets the user save manually.
  */
 export async function exportToPhotos() {
   diag('exportToPhotos clicked');
@@ -415,66 +412,43 @@ export async function exportToPhotos() {
     const file = new File([blob], filename, { type: mime });
     diag(`file created: ${filename}, ${(file.size / (1024 * 1024)).toFixed(2)} MB, type=${mime}`);
 
-    // Step 1: try navigator.share right now
+    // SKIP canShare check — iOS Chrome often wrongly returns false for video/mp4.
+    // Just call navigator.share directly.
     if (typeof navigator.share === 'function') {
-      let tried = false;
-      let canShareResult = null;
-
-      if (typeof navigator.canShare === 'function') {
-        try {
-          canShareResult = navigator.canShare({ files: [file] });
-          diag('navigator.canShare({files}) = ' + canShareResult);
-        } catch (e) {
-          diag('canShare threw: ' + (e?.message || e));
-        }
-      }
-
-      if (canShareResult !== false) {
-        tried = true;
-        try {
-          await navigator.share({
-            files: [file],
-            title: state.title || 'Vizuaboy',
-            text: 'Vizuaboy visualizer export',
-          });
-          diag('share sheet completed');
-          if (status) status.textContent = 'Shared · check Photos or Files';
-          if (progress) progress.value = 1;
-          return { ok: true, filename, shared: true };
-        } catch (err) {
-          if (err && err.name === 'AbortError') {
-            diag('share sheet cancelled by user');
-            if (status) status.textContent = 'Share cancelled';
-            if (progress) progress.value = 1;
-            return { ok: false, cancelled: true };
-          }
-          diag('direct share failed: ' + (err?.name || '') + ' ' + (err?.message || err));
-          // Fall through to modal
-        }
-      }
-
-      // Step 2: show modal so the user can tap a fresh gesture
-      diag('opening share modal for fresh gesture');
-      if (progress) progress.value = 1;
-      if (status) status.textContent = 'Tap "SAVE TO PHOTOS" to open the iOS share sheet';
-      showShareModal(file, result => {
-        if (result.shared) {
-          if (status) status.textContent = 'Shared · check Photos or Files';
-        } else if (result.downloaded) {
-          if (status) status.textContent = 'Saved file · ' + filename + ' (open Files to save to Photos)';
-        } else if (result.cancelled) {
+      diag('attempting direct navigator.share (no canShare gating)');
+      try {
+        await navigator.share({
+          files: [file],
+          title: state.title || 'Vizuaboy',
+          text: 'Vizuaboy visualizer export',
+        });
+        diag('direct share completed');
+        if (status) status.textContent = 'Shared · check Photos';
+        if (progress) progress.value = 1;
+        return { ok: true, filename, shared: true };
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          diag('direct share cancelled by user');
           if (status) status.textContent = 'Share cancelled';
+          if (progress) progress.value = 1;
+          return { ok: false, cancelled: true };
         }
-      });
-      return { ok: true, filename, modal: true };
+        diag('direct share failed: ' + (err?.name || '') + ' — ' + (err?.message || err));
+        // Fall through to modal
+      }
     }
 
-    // Step 3: no share API at all — modal with download-only
-    diag('navigator.share unavailable — showing download-only modal');
+    // Show modal with inline video + fresh-gesture share button + download
+    diag('opening share modal');
     if (progress) progress.value = 1;
+    if (status) status.textContent = 'Tap "OPEN SHARE SHEET" or long-press the video to save';
     showShareModal(file, result => {
-      if (result.downloaded) {
+      if (result.shared) {
+        if (status) status.textContent = 'Shared · check Photos';
+      } else if (result.downloaded) {
         if (status) status.textContent = 'Saved file · ' + filename + ' (open Files to save to Photos)';
+      } else if (result.cancelled) {
+        if (status) status.textContent = 'Share cancelled';
       }
     });
     return { ok: true, filename, modal: true };
@@ -492,8 +466,6 @@ export async function exportToPhotos() {
 
 /**
  * EXPORT VIDEO + AUDIO: respects state.saveToPhotos.
- * When saveToPhotos is true → delegates to exportToPhotos.
- * When false → ZIP with video + WAV (or single video if includeWav is off).
  */
 export async function exportBundle() {
   diag('exportBundle clicked (saveToPhotos=' + state.saveToPhotos + ')');
