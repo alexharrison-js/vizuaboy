@@ -2,6 +2,7 @@ import { state } from './state.js';
 import { PALETTES, randomPalette } from './palette.js';
 import {
   decodeAudioFromArrayBuffer,
+  unlockAudio,
   addAudioBuffer,
   removeSource,
   setSourceVolume,
@@ -17,22 +18,10 @@ import { loadBackgroundFile, clearBackground } from './background-media.js';
 
 const $ = id => document.getElementById(id);
 
-/* ─────────────────────────────────────────────────────────────
-   STATUS / DIAGNOSTIC
-   ───────────────────────────────────────────────────────────── */
-
 function diag(msg) {
   console.log('[vizuaboy]', msg);
-  const diagEl = document.getElementById('boot-diag');
-  if (diagEl) {
-    const line = `[${new Date().toISOString().slice(11, 19)}] ${msg}`;
-    const prev = diagEl.dataset.lines ? diagEl.dataset.lines.split('\n') : [];
-    prev.push(line);
-    // keep last 20 lines
-    while (prev.length > 20) prev.shift();
-    diagEl.dataset.lines = prev.join('\n');
-    diagEl.textContent = prev.join('\n');
-    diagEl.style.display = 'block';
+  if (typeof window.vizuaboyDiag === 'function') {
+    window.vizuaboyDiag(msg);
   }
 }
 
@@ -74,10 +63,6 @@ export function showUploadProgress(visible, label, pct, mode) {
   lbl.className = 'upload-progress-label' + (mode ? ' ' + mode : '');
 }
 
-/* ─────────────────────────────────────────────────────────────
-   HELPERS
-   ───────────────────────────────────────────────────────────── */
-
 const AUDIO_EXTS = ['wav', 'aif', 'aiff', 'mp3', 'm4a', 'ogg', 'oga', 'flac', 'aac', 'opus', 'webm', 'weba'];
 const MIDI_EXTS = ['mid', 'midi'];
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
@@ -94,11 +79,6 @@ function fmtBytes(n) {
   return (n / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-/**
- * Read a File into an ArrayBuffer using FileReader with byte-range progress.
- * On iOS, this is much more reliable than file.arrayBuffer() for large files
- * because it doesn't block the main thread and gives us per-chunk progress.
- */
 function readFileWithProgress(file, onProgress) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -118,28 +98,19 @@ function readFileWithProgress(file, onProgress) {
   });
 }
 
-/**
- * Pre-flight estimate: how big is the decoded audio going to be?
- * A WAV is roughly sampleRate * channels * 2 bytes per second (16-bit).
- * For encoded formats (mp3/m4a) we guess conservatively.
- */
 function estimateDecodedBytes(file) {
   const mb = file.size / (1024 * 1024);
   const ext = extOf(file.name);
   if (ext === 'wav' || ext === 'aif' || ext === 'aiff') {
-    // PCM at 16-bit stereo 48kHz ≈ 192 KB/sec. So a 70MB WAV ≈ 6 minutes.
-    // Decoded float32 stereo 48kHz = 384 KB/sec → roughly 2× the file size.
     return mb * 2.2 * 1024 * 1024;
   }
-  // compressed: assume ~10× expansion worst case (short mp3 → long float buffer)
   return mb * 10 * 1024 * 1024;
 }
 
-/* ─────────────────────────────────────────────────────────────
-   AUDIO / MIDI LOADING WITH PROGRESS + ERRORS
-   ───────────────────────────────────────────────────────────── */
-
 async function loadFiles(fileList) {
+  // CRITICAL for iOS: unlock audio inside the user gesture, BEFORE any await
+  unlockAudio();
+
   const files = [...(fileList || [])];
   hideError();
 
@@ -197,10 +168,8 @@ async function loadFiles(fileList) {
       }
 
       if (isAudio) {
-        const sizeMB = f.size / (1024 * 1024);
         diag(`[${idx + 1}/${total}] audio ${f.name} (${fmtBytes(f.size)})`);
 
-        // Warn on very large files — iOS may run out of memory decoding
         const estDecoded = estimateDecodedBytes(f);
         if (estDecoded > 400 * 1024 * 1024) {
           diag(`WARNING: decoded size estimated ~${(estDecoded / (1024 * 1024)).toFixed(0)} MB. iOS may fail or take a long time.`);
@@ -208,7 +177,6 @@ async function loadFiles(fileList) {
 
         setStep(0.05, `[${idx + 1}/${total}] Reading ${f.name} (${fmtBytes(f.size)})`, '');
 
-        // 1. Read file with real byte-level progress
         const arrayBuffer = await readFileWithProgress(f, frac => {
           const pct = Math.round(frac * 100);
           setStep(0.05 + frac * 0.35,
@@ -219,24 +187,21 @@ async function loadFiles(fileList) {
 
         diag(`read complete: ${fmtBytes(arrayBuffer.byteLength)}`);
 
-        // 2. Decode with progress hint — decodeAudioData is synchronous-ish
-        //    on the main thread; we yield to let the progress bar repaint first
         setStep(0.45, `[${idx + 1}/${total}] Decoding ${f.name} — this can take 10–60s for large files…`, '');
 
-        // Yield 2 frames so the progress bar paints before decode blocks
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
         const decodeStart = performance.now();
         let buffer;
         try {
-          buffer = await decodeAudioFromArrayBuffer(arrayBuffer);
+          buffer = await decodeAudioFromArrayBuffer(arrayBuffer, f);
         } catch (err) {
-          // Give a specific message for large WAVs
           throw Error(
             `decode failed (${err?.message || 'unknown'}). ` +
-            `File is ${fmtBytes(f.size)}. On iPhone, try a smaller file (<30 MB) or convert to MP3/128kbps.`
+            `File is ${fmtBytes(f.size)}. On iPhone, try a smaller file or convert to WAV/MP3.`
           );
         }
+
         const decodeMs = Math.round(performance.now() - decodeStart);
         diag(`decoded in ${decodeMs}ms: ${buffer.duration.toFixed(1)}s, ${buffer.sampleRate}Hz, ${buffer.numberOfChannels}ch`);
 
@@ -271,18 +236,16 @@ async function loadFiles(fileList) {
   if (errors.length) {
     showError(errors.join(' • '));
     setStatus(`${okCount}/${total} loaded · ${errors.length} failed`);
-  } else {
+  } else if (okCount > 0) {
     setStatus(`${okCount}/${total} file(s) loaded`);
+  } else {
+    setStatus('No audio loaded');
   }
 
   setTimeout(() => {
     showUploadProgress(false);
   }, 1500);
 }
-
-/* ─────────────────────────────────────────────────────────────
-   BACKGROUND MEDIA LOADING
-   ───────────────────────────────────────────────────────────── */
 
 async function loadBackground(fileList) {
   const f = (fileList || [])[0];
@@ -322,10 +285,6 @@ async function loadBackground(fileList) {
     showUploadProgress(false);
   }
 }
-
-/* ─────────────────────────────────────────────────────────────
-   SOURCE LIST + DRIVER SELECT
-   ───────────────────────────────────────────────────────────── */
 
 function renderSources() {
   const el = $('tracks');
@@ -422,10 +381,6 @@ function renderDriverSelect() {
   state.driverId = sel.value;
 }
 
-/* ─────────────────────────────────────────────────────────────
-   COLOR SYNC
-   ───────────────────────────────────────────────────────────── */
-
 function syncColorInputs() {
   const bg = $('bg');
   const accent = $('accent');
@@ -457,10 +412,6 @@ function applyPalette(name) {
   syncColorInputs();
   syncPaletteSwatch(name);
 }
-
-/* ─────────────────────────────────────────────────────────────
-   UI BINDINGS
-   ───────────────────────────────────────────────────────────── */
 
 export function bindUI() {
   const playBtn = $('play');
@@ -496,10 +447,11 @@ export function bindUI() {
   const errClose = $('errorBannerClose');
   if (errClose) errClose.onclick = hideError;
 
-  // Audio file input
   const fileInput = $('files');
   if (fileInput) {
     fileInput.addEventListener('change', e => {
+      // Unlock audio INSIDE the gesture before doing anything else
+      unlockAudio();
       const files = [...e.target.files];
       diag(`change fired on #files with ${files.length} file(s)`);
       showUploadProgress(true, `Selected ${files.length} file(s) — reading…`, 2, '');
@@ -523,12 +475,12 @@ export function bindUI() {
     drop.addEventListener('drop', e => {
       e.preventDefault();
       drop.classList.remove('drag');
+      unlockAudio();
       diag(`audio drop: ${e.dataTransfer.files.length} file(s)`);
       loadFiles([...e.dataTransfer.files]);
     });
   }
 
-  // Background media input
   const bgInput = $('bgFiles');
   if (bgInput) {
     bgInput.addEventListener('change', e => {
