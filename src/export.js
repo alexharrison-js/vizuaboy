@@ -4,6 +4,88 @@ import { getCanvas as getEngineCanvas } from './visual-engine.js';
 import { syncBackgroundPlayback } from './background-media.js';
 import { zipStore } from './zip.js';
 
+/* ─────────────────────────────────────────────────────────────
+   EXPORT CACHE — holds the last rendered video (and optional ZIP)
+   so tapping SAVE TO PHOTOS again doesn't re-record.
+   ───────────────────────────────────────────────────────────── */
+
+const exportCache = {
+  file: null,        // File (video blob with name + mime)
+  blobUrl: null,     // ObjectURL for the file — needed for inline <video>
+  filename: '',
+  size: 0,
+  duration: 0,
+  recordedAt: 0,
+  zipBlob: null,     // optional ZIP if includeWav was on
+  zipFilename: '',
+};
+
+function cacheStatusText() {
+  if (!exportCache.file) return 'No cached export';
+  const mb = (exportCache.size / (1024 * 1024)).toFixed(1);
+  const ago = Math.round((Date.now() - exportCache.recordedAt) / 1000);
+  const dur = exportCache.duration.toFixed(1);
+  return `${exportCache.filename} · ${mb} MB · ${dur}s · cached ${ago}s ago`;
+}
+
+function updateCacheStatusUI() {
+  const el = document.getElementById('exportCacheStatus');
+  if (el) el.textContent = cacheStatusText();
+  const clearBtn = document.getElementById('clearExportCache');
+  if (clearBtn) clearBtn.disabled = !exportCache.file;
+}
+
+function clearExportCache() {
+  if (exportCache.blobUrl) {
+    try { URL.revokeObjectURL(exportCache.blobUrl); } catch {}
+  }
+  exportCache.file = null;
+  exportCache.blobUrl = null;
+  exportCache.filename = '';
+  exportCache.size = 0;
+  exportCache.duration = 0;
+  exportCache.recordedAt = 0;
+  exportCache.zipBlob = null;
+  exportCache.zipFilename = '';
+  diag('export cache cleared');
+  updateCacheStatusUI();
+}
+
+function setExportCache(file, duration, zipBlob = null, zipFilename = '') {
+  // Revoke old URL
+  if (exportCache.blobUrl) {
+    try { URL.revokeObjectURL(exportCache.blobUrl); } catch {}
+  }
+  exportCache.file = file;
+  exportCache.blobUrl = URL.createObjectURL(file);
+  exportCache.filename = file.name;
+  exportCache.size = file.size;
+  exportCache.duration = duration;
+  exportCache.recordedAt = Date.now();
+  exportCache.zipBlob = zipBlob;
+  exportCache.zipFilename = zipFilename;
+  diag(`export cache set: ${file.name}, ${(file.size / (1024 * 1024)).toFixed(2)} MB, ${duration.toFixed(1)}s`);
+  updateCacheStatusUI();
+}
+
+export function getExportCacheInfo() {
+  return {
+    hasCache: !!exportCache.file,
+    filename: exportCache.filename,
+    size: exportCache.size,
+    duration: exportCache.duration,
+    recordedAt: exportCache.recordedAt,
+  };
+}
+
+export function clearCachedExport() {
+  clearExportCache();
+}
+
+/* ─────────────────────────────────────────────────────────────
+   DIAG / CANVAS
+   ───────────────────────────────────────────────────────────── */
+
 function diag(msg) {
   console.log('[vizuaboy export]', msg);
   if (typeof window.vizuaboyDiag === 'function') window.vizuaboyDiag('EXPORT: ' + msg);
@@ -25,6 +107,10 @@ export function snapshot() {
   a.href = canvas.toDataURL('image/png');
   a.click();
 }
+
+/* ─────────────────────────────────────────────────────────────
+   WAV ENCODER
+   ───────────────────────────────────────────────────────────── */
 
 async function wavBlob() {
   const selected = activeAudio();
@@ -90,6 +176,10 @@ async function wavBlob() {
 
   return new Blob([ab], { type: 'audio/wav' });
 }
+
+/* ─────────────────────────────────────────────────────────────
+   RECORDING
+   ───────────────────────────────────────────────────────────── */
 
 function pickMimeType(preferMP4 = false) {
   const mp4 = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4'];
@@ -260,16 +350,12 @@ async function recordVideo({ preferMP4 = false } = {}) {
   }
 
   diag(`video blob ready: ${(blob.size / (1024 * 1024)).toFixed(2)} MB (.${ext})`);
-  return { blob, mime, ext };
+  return { blob, mime, ext, duration };
 }
 
 /* ─────────────────────────────────────────────────────────────
-   SHARE SHEET HELPERS
+   SHARE MODAL
    ───────────────────────────────────────────────────────────── */
-
-function isIOSChrome() {
-  return /CriOS/.test(navigator.userAgent);
-}
 
 function triggerDownload(blobOrFile) {
   const a = document.createElement('a');
@@ -280,17 +366,16 @@ function triggerDownload(blobOrFile) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-/**
- * Fallback modal with:
- *  - Inline <video> preview (long-pressable on iOS → "Save Video")
- *  - "SAVE TO PHOTOS" button (fresh gesture → share sheet)
- *  - "DOWNLOAD TO FILES" button
- */
 function showShareModal(file, onDone) {
   const existing = document.getElementById('vizuaboy-share-modal');
   if (existing) existing.remove();
 
-  const blobUrl = URL.createObjectURL(file);
+  // Use cached blob URL if it matches this file so modal re-open doesn't
+  // create a new URL each time (and doesn't get GC'd between opens).
+  const blobUrl = exportCache.file === file && exportCache.blobUrl
+    ? exportCache.blobUrl
+    : URL.createObjectURL(file);
+  const ownsUrl = !(exportCache.file === file && exportCache.blobUrl);
 
   const modal = document.createElement('div');
   modal.id = 'vizuaboy-share-modal';
@@ -311,7 +396,6 @@ function showShareModal(file, onDone) {
   filename.textContent = file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(1) + ' MB';
   filename.style.cssText = 'font-size:11px;color:#858994;';
 
-  // Inline video preview — long-press on iOS gives "Save Video" natively
   const video = document.createElement('video');
   video.src = blobUrl;
   video.controls = true;
@@ -340,18 +424,27 @@ function showShareModal(file, onDone) {
   `;
 
   const closeBtn = document.createElement('button');
-  closeBtn.textContent = '✕ Cancel';
+  closeBtn.textContent = '✕ Close (keeps video in memory)';
   closeBtn.style.cssText = `
     padding:8px 16px;font-size:11px;
     background:none;color:#858994;border:0;cursor:pointer;font-family:inherit;
   `;
+
+  // Backdrop tap closes the modal but keeps cache
+  modal.addEventListener('click', e => {
+    if (e.target === modal) {
+      modal.remove();
+      if (ownsUrl) URL.revokeObjectURL(blobUrl);
+      if (onDone) onDone({ cancelled: true });
+    }
+  });
 
   btn.onclick = async () => {
     try {
       await navigator.share({ files: [file], title: file.name });
       diag('share sheet from modal completed');
       modal.remove();
-      URL.revokeObjectURL(blobUrl);
+      if (ownsUrl) URL.revokeObjectURL(blobUrl);
       if (onDone) onDone({ shared: true });
     } catch (err) {
       if (err && err.name === 'AbortError') {
@@ -359,20 +452,19 @@ function showShareModal(file, onDone) {
         return;
       }
       diag('modal share failed: ' + (err?.message || err));
-      // Leave the modal open so the user can long-press the inline video
     }
   };
 
   dlBtn.onclick = () => {
     triggerDownload(file);
     modal.remove();
-    URL.revokeObjectURL(blobUrl);
+    if (ownsUrl) URL.revokeObjectURL(blobUrl);
     if (onDone) onDone({ downloaded: true });
   };
 
   closeBtn.onclick = () => {
     modal.remove();
-    URL.revokeObjectURL(blobUrl);
+    if (ownsUrl) URL.revokeObjectURL(blobUrl);
     if (onDone) onDone({ cancelled: true });
   };
 
@@ -380,48 +472,88 @@ function showShareModal(file, onDone) {
   document.body.appendChild(modal);
 }
 
-/**
- * SAVE TO PHOTOS: record video + audio, then open the iOS share sheet.
- */
+/* ─────────────────────────────────────────────────────────────
+   EXPORT TO PHOTOS — uses cache if present
+   ───────────────────────────────────────────────────────────── */
+
 export async function exportToPhotos() {
   diag('exportToPhotos clicked');
 
-  if (!activeAudio().length) {
-    diag('exportToPhotos: no audio loaded');
+  if (!activeAudio().length && !exportCache.file) {
+    diag('exportToPhotos: no audio loaded and no cached export');
     return { error: 'Load at least one audio file before exporting' };
   }
-
-  if (state.playing) stop(false);
-  ensureAudio();
 
   const btn = document.getElementById('savePhotos');
   const progress = document.getElementById('progress');
   const status = document.getElementById('status');
+
+  // CACHE HIT: skip recording, re-open modal/share with the cached file
+  if (exportCache.file) {
+    diag(`exportToPhotos: cache hit — reusing ${exportCache.filename}`);
+    if (status) status.textContent = 'Using cached export — opening share sheet…';
+    const file = exportCache.file;
+
+    // Try direct share first (fresh gesture from the button tap)
+    if (typeof navigator.share === 'function') {
+      diag('cache hit: attempting direct navigator.share');
+      try {
+        await navigator.share({ files: [file], title: state.title || 'Vizuaboy' });
+        diag('cache hit: direct share completed');
+        if (status) status.textContent = 'Shared · check Photos';
+        return { ok: true, filename: exportCache.filename, shared: true, cached: true };
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          diag('cache hit: direct share cancelled');
+          if (status) status.textContent = 'Share cancelled · video still cached';
+          return { ok: false, cancelled: true, cached: true };
+        }
+        diag('cache hit: direct share failed: ' + (err?.message || err));
+      }
+    }
+
+    // Share failed → re-open modal with cached file
+    diag('cache hit: opening share modal');
+    if (status) status.textContent = 'Tap "OPEN SHARE SHEET" or long-press the video to save';
+    showShareModal(file, result => {
+      if (result.shared) {
+        if (status) status.textContent = 'Shared · check Photos';
+      } else if (result.downloaded) {
+        if (status) status.textContent = 'Saved file · ' + exportCache.filename;
+      } else if (result.cancelled) {
+        if (status) status.textContent = 'Share cancelled · video still cached';
+      }
+    });
+    return { ok: true, filename: exportCache.filename, modal: true, cached: true };
+  }
+
+  // CACHE MISS: need to record
+  if (state.playing) stop(false);
+  ensureAudio();
 
   if (btn) btn.disabled = true;
   if (progress) { progress.style.display = 'block'; progress.value = 0.05; }
   if (status) status.textContent = 'Recording for Photos…';
 
   try {
-    const { blob, ext } = await recordVideo({ preferMP4: true });
+    const { blob, ext, duration } = await recordVideo({ preferMP4: true });
     if (progress) progress.value = 0.85;
     if (status) status.textContent = 'Preparing share sheet…';
 
     const filename = 'vizuaboy-social.' + ext;
     const mime = ext === 'mp4' ? 'video/mp4' : 'video/webm';
     const file = new File([blob], filename, { type: mime });
+
+    // Store in cache so next click doesn't re-record
+    setExportCache(file, duration);
+
     diag(`file created: ${filename}, ${(file.size / (1024 * 1024)).toFixed(2)} MB, type=${mime}`);
 
-    // SKIP canShare check — iOS Chrome often wrongly returns false for video/mp4.
-    // Just call navigator.share directly.
+    // Try direct share first
     if (typeof navigator.share === 'function') {
-      diag('attempting direct navigator.share (no canShare gating)');
+      diag('attempting direct navigator.share');
       try {
-        await navigator.share({
-          files: [file],
-          title: state.title || 'Vizuaboy',
-          text: 'Vizuaboy visualizer export',
-        });
+        await navigator.share({ files: [file], title: state.title || 'Vizuaboy' });
         diag('direct share completed');
         if (status) status.textContent = 'Shared · check Photos';
         if (progress) progress.value = 1;
@@ -429,16 +561,15 @@ export async function exportToPhotos() {
       } catch (err) {
         if (err && err.name === 'AbortError') {
           diag('direct share cancelled by user');
-          if (status) status.textContent = 'Share cancelled';
+          if (status) status.textContent = 'Share cancelled · video cached';
           if (progress) progress.value = 1;
           return { ok: false, cancelled: true };
         }
         diag('direct share failed: ' + (err?.name || '') + ' — ' + (err?.message || err));
-        // Fall through to modal
       }
     }
 
-    // Show modal with inline video + fresh-gesture share button + download
+    // Show modal with cached file
     diag('opening share modal');
     if (progress) progress.value = 1;
     if (status) status.textContent = 'Tap "OPEN SHARE SHEET" or long-press the video to save';
@@ -446,9 +577,9 @@ export async function exportToPhotos() {
       if (result.shared) {
         if (status) status.textContent = 'Shared · check Photos';
       } else if (result.downloaded) {
-        if (status) status.textContent = 'Saved file · ' + filename + ' (open Files to save to Photos)';
+        if (status) status.textContent = 'Saved file · ' + filename;
       } else if (result.cancelled) {
-        if (status) status.textContent = 'Share cancelled';
+        if (status) status.textContent = 'Share cancelled · video cached';
       }
     });
     return { ok: true, filename, modal: true };
@@ -464,9 +595,10 @@ export async function exportToPhotos() {
   }
 }
 
-/**
- * EXPORT VIDEO + AUDIO: respects state.saveToPhotos.
- */
+/* ─────────────────────────────────────────────────────────────
+   EXPORT BUNDLE — uses cache if present
+   ───────────────────────────────────────────────────────────── */
+
 export async function exportBundle() {
   diag('exportBundle clicked (saveToPhotos=' + state.saveToPhotos + ')');
 
@@ -474,6 +606,48 @@ export async function exportBundle() {
     return exportToPhotos();
   }
 
+  // Cache hit for ZIP path: re-download cached ZIP or re-create from cached video
+  if (exportCache.file) {
+    diag('exportBundle: cache hit — reusing cached video');
+    const file = exportCache.file;
+
+    if (!state.includeWav) {
+      // Just re-download the cached video
+      triggerDownload(file);
+      const status = document.getElementById('status');
+      if (status) status.textContent = 'Export ready · ' + file.name + ' (cached)';
+      return { ok: true, filename: file.name, cached: true };
+    }
+
+    // Rebuild ZIP if we don't have one cached
+    if (!exportCache.zipBlob) {
+      try {
+        const wav = await wavBlob();
+        const files = [{ name: file.name, bytes: await file.arrayBuffer() }];
+        if (wav) files.push({ name: 'vizuaboy-audio-mix.wav', bytes: await wav.arrayBuffer() });
+        exportCache.zipBlob = zipStore(files);
+        exportCache.zipFilename = 'vizuaboy-export.zip';
+        diag('exportBundle: rebuilt ZIP from cached video');
+      } catch (err) {
+        diag('exportBundle: ZIP rebuild failed: ' + (err?.message || err));
+      }
+    }
+
+    if (exportCache.zipBlob) {
+      const a = document.createElement('a');
+      const url = URL.createObjectURL(exportCache.zipBlob);
+      a.href = url;
+      a.download = exportCache.zipFilename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      const status = document.getElementById('status');
+      if (status) status.textContent = 'Export ready · ' + exportCache.zipFilename + ' (cached)';
+      diag('exportBundle: cached ZIP downloaded');
+      return { ok: true, filename: exportCache.zipFilename, cached: true };
+    }
+  }
+
+  // Cache miss: record fresh
   if (!activeAudio().length) {
     diag('exportBundle: no audio loaded');
     return { error: 'Load at least one audio file before exporting' };
@@ -491,20 +665,17 @@ export async function exportBundle() {
   if (status) status.textContent = 'Preparing export…';
 
   try {
-    const { blob: videoBlob, ext } = await recordVideo({ preferMP4: false });
+    const { blob: videoBlob, ext, duration } = await recordVideo({ preferMP4: false });
     if (progress) progress.value = 0.75;
     if (status) status.textContent = 'Packaging export…';
 
     const videoFilename = 'vizuaboy-social.' + ext;
+    const videoFile = new File([videoBlob], videoFilename, { type: videoBlob.type || 'video/mp4' });
     diag(`video blob → ${videoFilename}`);
 
     if (!state.includeWav) {
-      const a = document.createElement('a');
-      const url = URL.createObjectURL(videoBlob);
-      a.href = url;
-      a.download = videoFilename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setExportCache(videoFile, duration);
+      triggerDownload(videoFile);
       if (progress) progress.value = 1;
       if (status) status.textContent = 'Export ready · ' + videoFilename;
       diag('export complete: single video file');
@@ -512,12 +683,12 @@ export async function exportBundle() {
     }
 
     const wav = await wavBlob();
-    const files = [
-      { name: videoFilename, bytes: await videoBlob.arrayBuffer() },
-    ];
+    const files = [{ name: videoFilename, bytes: await videoBlob.arrayBuffer() }];
     if (wav) files.push({ name: 'vizuaboy-audio-mix.wav', bytes: await wav.arrayBuffer() });
 
     const zip = zipStore(files);
+    setExportCache(videoFile, duration, zip, 'vizuaboy-export.zip');
+
     const a = document.createElement('a');
     const url = URL.createObjectURL(zip);
     a.href = url;
