@@ -28,36 +28,37 @@ export function getContext() { return ctx; }
 export function getOutputStream() { return dest ? dest.stream : null; }
 
 /**
- * Decode an ArrayBuffer that's already in memory.
- * This is what ui.js calls after reading the file with progress.
- * Wraps decodeAudioData with better error messages for large files.
+ * Synchronously resume the AudioContext. Call this INSIDE a user gesture
+ * (change handler, click handler) BEFORE any await. On iOS Safari/Chrome
+ * this is what unlocks Web Audio for decoding and playback.
  */
-export async function decodeAudioFromArrayBuffer(arrayBuffer) {
-  ensureAudio();
-
-  if (ctx.state === 'suspended') {
-    try { await ctx.resume(); } catch {}
+export function unlockAudio() {
+  try {
+    ensureAudio();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[vizuaboy] unlockAudio failed:', err);
   }
+}
 
-  // WebKit requires the buffer NOT be a SharedArrayBuffer and be transferable.
-  // Slice to a plain copy to be safe — this is a no-op for a regular ArrayBuffer
-  // but avoids "detached buffer" issues after previous decode attempts.
-  const copy = arrayBuffer.slice(0);
+/**
+ * Decode an ArrayBuffer using decodeAudioData with a 45s timeout.
+ * If it fails or hangs, reject with a descriptive error so the caller can
+ * fall back to the <audio> element decoder on iOS.
+ */
+function decodeWithAudioContext(arrayBuffer) {
+  ensureAudio();
 
   return new Promise((resolve, reject) => {
     let settled = false;
-
-    // Some iOS versions fire neither resolve nor reject for very large files.
-    // We add a very long safety timer (120s) that gives a clear error if hung.
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        reject(Error(
-          'decode timed out after 120 seconds. ' +
-          'The file may be too large for this device — try a smaller WAV or convert to MP3.'
-        ));
+        reject(Error('decodeAudioData timed out after 45s'));
       }
-    }, 120000);
+    }, 45000);
 
     const done = buf => {
       if (settled) return;
@@ -73,11 +74,9 @@ export async function decodeAudioFromArrayBuffer(arrayBuffer) {
     };
 
     try {
-      // Try the Promise-returning form first (modern browsers)
+      const copy = arrayBuffer.slice(0);
       const p = ctx.decodeAudioData(copy, done, fail);
-      if (p && typeof p.then === 'function') {
-        p.then(done, fail);
-      }
+      if (p && typeof p.then === 'function') p.then(done, fail);
     } catch (err) {
       fail(err);
     }
@@ -85,11 +84,156 @@ export async function decodeAudioFromArrayBuffer(arrayBuffer) {
 }
 
 /**
- * Legacy: decode directly from a File. Used by export if needed.
+ * Fallback decoder for iOS: use an <audio> element to let AVFoundation decode
+ * the file, then capture it through a MediaElementAudioSourceNode into an
+ * OfflineAudioContext (or real-time capture) to obtain an AudioBuffer.
  */
+function decodeWithAudioElement(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const audio = document.createElement('audio');
+    audio.preload = 'auto';
+    audio.muted = true;
+    audio.crossOrigin = 'anonymous';
+    audio.src = url;
+
+    let settled = false;
+    const cleanup = () => {
+      try { audio.pause(); } catch {}
+      try { audio.removeAttribute('src'); audio.load(); } catch {}
+      URL.revokeObjectURL(url);
+    };
+
+    const fail = err => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err instanceof Error ? err : Error(String(err || 'audio element decode failed')));
+    };
+
+    const timeout = setTimeout(() => fail(Error('audio element load timed out')), 20000);
+
+    audio.onerror = () => {
+      clearTimeout(timeout);
+      const code = audio.error?.code;
+      const msg = audio.error?.message || ('code ' + code);
+      fail(Error('audio element error: ' + msg));
+    };
+
+    audio.onloadedmetadata = () => {
+      clearTimeout(timeout);
+      const duration = audio.duration;
+      if (!isFinite(duration) || duration <= 0) {
+        fail(Error('invalid audio duration'));
+        return;
+      }
+
+      // Use real-time capture via MediaElementSource + MediaStreamDestination
+      // Because OfflineAudioContext can't render a MediaElementSource on iOS,
+      // we capture in real time. For very long files this is slow, so we cap
+      // it at 5 minutes and warn.
+      if (duration > 300) {
+        fail(Error(`file is too long (${Math.round(duration)}s) for iOS fallback decoder. Try a shorter clip or convert to MP3.`));
+        return;
+      }
+
+      try {
+        ensureAudio();
+        const src = ctx.createMediaElementSource(audio);
+        const sampleRate = ctx.sampleRate;
+        const length = Math.ceil(duration * sampleRate);
+        const buffer = ctx.createBuffer(2, length, sampleRate);
+        const L = buffer.getChannelData(0);
+        const R = buffer.getChannelData(1);
+
+        // Real-time capture using ScriptProcessor (deprecated but works on iOS)
+        // We write chunks from the media element into our buffer as it plays.
+        const proc = ctx.createScriptProcessor(4096, 2, 2);
+        let written = 0;
+        proc.onaudioprocess = ev => {
+          const inL = ev.inputBuffer.getChannelData(0);
+          const inR = ev.inputBuffer.numberOfChannels > 1
+            ? ev.inputBuffer.getChannelData(1)
+            : inL;
+          const n = Math.min(inL.length, length - written);
+          if (n <= 0) return;
+          for (let i = 0; i < n; i++) {
+            L[written + i] = inL[i];
+            R[written + i] = inR[i];
+          }
+          written += n;
+        };
+
+        src.connect(proc);
+        proc.connect(ctx.destination);
+
+        audio.currentTime = 0;
+        audio.play().then(() => {
+          // Wait for playback to finish or 300s cap
+          const finish = () => {
+            clearTimeout(timeout);
+            settled = true;
+            try { proc.disconnect(); } catch {}
+            try { src.disconnect(); } catch {}
+            // Trim buffer to written length
+            const trimmed = ctx.createBuffer(2, Math.max(1, written), sampleRate);
+            trimmed.copyToChannel(L.subarray(0, written), 0);
+            trimmed.copyToChannel(R.subarray(0, written), 1);
+            cleanup();
+            resolve(trimmed);
+          };
+          const capTimeout = setTimeout(finish, Math.min(duration * 1000 + 2000, 302000));
+          audio.onended = () => { clearTimeout(capTimeout); finish(); };
+        }).catch(err => {
+          fail(Error('audio element play failed: ' + (err.message || err)));
+        });
+      } catch (err) {
+        fail(err);
+      }
+    };
+
+    audio.load();
+  });
+}
+
+/**
+ * Public decode: tries decodeAudioData first; on iOS, if it fails, tries the
+ * <audio> element fallback. Always gives a clear error if both fail.
+ */
+export async function decodeAudioFromArrayBuffer(arrayBuffer, originalFile = null) {
+  unlockAudio();
+
+  try {
+    return await decodeWithAudioContext(arrayBuffer);
+  } catch (primaryErr) {
+    console.warn('[vizuaboy] decodeAudioData failed:', primaryErr);
+
+    // Try fallback if we have the original File (iOS AVFoundation path)
+    if (originalFile) {
+      try {
+        const buf = await decodeWithAudioElement(originalFile);
+        console.log('[vizuaboy] fallback decoder succeeded:', buf.duration.toFixed(2) + 's');
+        return buf;
+      } catch (fallbackErr) {
+        console.warn('[vizuaboy] fallback decoder failed:', fallbackErr);
+        throw Error(
+          `Decode failed. Primary: ${primaryErr.message || primaryErr}. ` +
+          `Fallback: ${fallbackErr.message || fallbackErr}. ` +
+          `Try WAV or MP3.`
+        );
+      }
+    }
+
+    throw Error(
+      `Decode failed: ${primaryErr.message || primaryErr}. ` +
+      `Try WAV, MP3, or M4A. On iPhone, convert M4A/MP3 to WAV if decoding fails.`
+    );
+  }
+}
+
 export async function decodeAudioFile(file) {
   const ab = await file.arrayBuffer();
-  return decodeAudioFromArrayBuffer(ab);
+  return decodeAudioFromArrayBuffer(ab, file);
 }
 
 export function addAudioBuffer(name, buffer) {
@@ -160,8 +304,7 @@ export function setSourceMuted(id, muted) {
 export function play() {
   if (!activeAudio().length) return false;
 
-  ensureAudio();
-  ctx.resume();
+  unlockAudio();
   stop(false);
 
   for (const s of activeAudio()) {
