@@ -1,6 +1,6 @@
 import { state, activeAudio } from './state.js';
 import { ensureAudio, getOutputStream, play, stop, setOffset, getDuration } from './audio-engine.js';
-import { getCanvas } from './visual-engine.js';
+import { getCanvas as getEngineCanvas } from './visual-engine.js';
 import { syncBackgroundPlayback } from './background-media.js';
 import { zipStore } from './zip.js';
 
@@ -9,8 +9,26 @@ function diag(msg) {
   if (typeof window.vizuaboyDiag === 'function') window.vizuaboyDiag('EXPORT: ' + msg);
 }
 
+/**
+ * Always find the canvas. Direct DOM lookup first, engine lookup second.
+ * This fixes the case where visual-engine's internal `canvas` var was never
+ * assigned (e.g. initVisual threw before the assignment, or the module was
+ * reloaded).
+ */
+function findCanvas() {
+  const direct = document.getElementById('visual');
+  if (direct && direct.getContext) return direct;
+  const fromEngine = getEngineCanvas && getEngineCanvas();
+  if (fromEngine && fromEngine.getContext) return fromEngine;
+  return null;
+}
+
 export function snapshot() {
-  const canvas = getCanvas();
+  const canvas = findCanvas();
+  if (!canvas) {
+    diag('snapshot: no canvas found');
+    return;
+  }
   const a = document.createElement('a');
   a.download = 'vizuaboy-frame.png';
   a.href = canvas.toDataURL('image/png');
@@ -238,7 +256,6 @@ async function exportWithTrackGenerator({ canvas, duration, mime }) {
           diag(`frames written: ${writtenFrames} @ ${Math.round(elapsed)}ms`);
         }
       } catch (err) {
-        // Backpressure errors are normal if the writer queue fills; log once
         if (writtenFrames % 30 === 0) {
           diag('frame write warning: ' + (err?.message || err));
         }
@@ -258,7 +275,10 @@ async function exportWithTrackGenerator({ canvas, duration, mime }) {
 }
 
 export async function exportBundle() {
+  diag('export clicked');
+
   if (!activeAudio().length) {
+    diag('export: no audio loaded');
     return { error: 'Load at least one audio file before exporting' };
   }
 
@@ -269,17 +289,23 @@ export async function exportBundle() {
   const progress = document.getElementById('progress');
   const status = document.getElementById('status');
 
-  btn.disabled = true;
-  progress.style.display = 'block';
-  progress.value = 0.05;
-  status.textContent = 'Preparing export…';
+  if (btn) btn.disabled = true;
+  if (progress) {
+    progress.style.display = 'block';
+    progress.value = 0.05;
+  }
+  if (status) status.textContent = 'Preparing export…';
 
   try {
-    const canvas = getCanvas();
-    if (!canvas) throw Error('Canvas element not found');
+    const canvas = findCanvas();
+    if (!canvas) {
+      throw Error('Canvas element #visual not found in DOM. Reload the page.');
+    }
+
+    diag(`canvas found: ${canvas.width}x${canvas.height}`);
 
     const duration = Math.max(getDuration(), 0.1);
-    diag(`starting export: duration=${duration.toFixed(2)}s, canvas=${canvas.width}x${canvas.height}, fps=${state.fps}`);
+    diag(`duration=${duration.toFixed(2)}s, fps=${state.fps}, quality=${state.qualityMbps}Mbps`);
 
     const mime = pickMimeType();
     if (!mime) {
@@ -289,19 +315,19 @@ export async function exportBundle() {
 
     let videoBlob;
     if (typeof canvas.captureStream === 'function') {
-      status.textContent = 'Recording ' + duration.toFixed(1) + 's…';
+      if (status) status.textContent = 'Recording ' + duration.toFixed(1) + 's…';
       videoBlob = await exportWithCaptureStream({ canvas, duration, mime });
     } else {
-      status.textContent = 'Recording ' + duration.toFixed(1) + 's (iOS mode)…';
+      if (status) status.textContent = 'Recording ' + duration.toFixed(1) + 's (iOS mode)…';
       videoBlob = await exportWithTrackGenerator({ canvas, duration, mime });
     }
 
-    progress.value = 0.75;
-    status.textContent = 'Packaging export…';
+    if (progress) progress.value = 0.75;
+    if (status) status.textContent = 'Packaging export…';
 
     const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
     const videoFilename = 'vizuaboy-social.' + ext;
-    diag(`video blob ready: ${(videoBlob.size / (1024 * 1024)).toFixed(2)} MB, filename ${videoFilename}`);
+    diag(`video blob ready: ${(videoBlob.size / (1024 * 1024)).toFixed(2)} MB → ${videoFilename}`);
 
     if (!state.includeWav) {
       const a = document.createElement('a');
@@ -310,8 +336,9 @@ export async function exportBundle() {
       a.download = videoFilename;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      progress.value = 1;
-      status.textContent = 'Export ready · ' + videoFilename;
+      if (progress) progress.value = 1;
+      if (status) status.textContent = 'Export ready · ' + videoFilename;
+      diag('export complete: single video file');
       return { ok: true, filename: videoFilename };
     }
 
@@ -329,20 +356,18 @@ export async function exportBundle() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
 
-    progress.value = 1;
-    status.textContent = 'Export ready · vizuaboy-export.zip';
+    if (progress) progress.value = 1;
+    if (status) status.textContent = 'Export ready · vizuaboy-export.zip';
+    diag('export complete: ZIP with ' + files.length + ' file(s)');
     return { ok: true, filename: 'vizuaboy-export.zip' };
   } catch (err) {
     const msg = err?.message || String(err);
-    status.textContent = 'Export error: ' + msg;
+    if (status) status.textContent = 'Export error: ' + msg;
     console.error('[vizuaboy] export error:', err);
     diag('EXPORT ERROR: ' + msg);
-    if (typeof window.vizuaboyDiag === 'function') {
-      window.vizuaboyDiag('EXPORT ERROR: ' + msg);
-    }
     return { error: msg };
   } finally {
-    btn.disabled = false;
-    setTimeout(() => { progress.style.display = 'none'; }, 1500);
+    if (btn) btn.disabled = false;
+    setTimeout(() => { if (progress) progress.style.display = 'none'; }, 1500);
   }
 }
