@@ -15,16 +15,14 @@ import {
 } from './audio-engine.js';
 import { parseMidi, getBpm } from './midi.js';
 import { resize } from './visual-engine.js';
-import { exportBundle, snapshot } from './export.js';
+import { exportBundle, exportToPhotos, snapshot } from './export.js';
 import { loadBackgroundFile, clearBackground } from './background-media.js';
 
 const $ = id => document.getElementById(id);
 
 function diag(msg) {
   console.log('[vizuaboy]', msg);
-  if (typeof window.vizuaboyDiag === 'function') {
-    window.vizuaboyDiag(msg);
-  }
+  if (typeof window.vizuaboyDiag === 'function') window.vizuaboyDiag(msg);
 }
 
 export function setStatus(s) {
@@ -67,7 +65,6 @@ export function showUploadProgress(visible, label, pct, mode) {
 
 const AUDIO_EXTS = ['wav', 'aif', 'aiff', 'mp3', 'm4a', 'ogg', 'oga', 'flac', 'aac', 'opus', 'weba'];
 const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
-const AUDIO_VIDEO_EXTS = [...AUDIO_EXTS, 'webm']; // .webm may be audio-only or video+audio
 const MIDI_EXTS = ['mid', 'midi'];
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
 
@@ -112,10 +109,6 @@ function isAudioFile(f) {
   if (f.type.startsWith('audio/')) return true;
   return false;
 }
-
-/* ─────────────────────────────────────────────────────────────
-   loadFiles — now supports video files (audio extraction)
-   ───────────────────────────────────────────────────────────── */
 
 async function loadFiles(fileList) {
   unlockAudio();
@@ -180,7 +173,6 @@ async function loadFiles(fileList) {
         continue;
       }
 
-      // Video file → extract audio as media element source
       if (isVideo) {
         diag(`[${idx + 1}/${total}] video file ${f.name} (${fmtBytes(f.size)}) — extracting audio`);
 
@@ -210,9 +202,8 @@ async function loadFiles(fileList) {
         });
 
         source.duration = source.audioEl.duration;
-        diag(`video audio ready: ${source.duration.toFixed(1)}s, ${source.audioEl.videoWidth || 0}x${source.audioEl.videoHeight || 0}`);
+        diag(`video audio ready: ${source.duration.toFixed(1)}s, ${source.audioEl.videoWidth || 0}x${source.audioEl.videoHeight || 0}, muted=${source.audioEl.muted}`);
 
-        // If "Use video's audio + picture" is checked, also assign as background
         if (useBoth) {
           try {
             diag('useVideoBoth on → also setting as background');
@@ -234,7 +225,6 @@ async function loadFiles(fileList) {
         continue;
       }
 
-      // Pure audio file
       if (isAudio) {
         diag(`[${idx + 1}/${total}] audio ${f.name} (${fmtBytes(f.size)})`);
 
@@ -263,7 +253,6 @@ async function loadFiles(fileList) {
           continue;
         }
 
-        // Non-iOS decodeAudioData path
         setStep(0.05, `[${idx + 1}/${total}] Reading ${f.name} (${fmtBytes(f.size)})`, '');
 
         const arrayBuffer = await readFileWithProgress(f, frac => {
@@ -730,6 +719,20 @@ export function bindUI() {
   const separateAudio = $('separateAudio');
   if (separateAudio) separateAudio.onchange = e => { state.includeWav = e.target.checked; };
 
+  // Save to Photos toggle — defaults to ON for iOS, OFF elsewhere
+  const saveToPhotos = $('saveToPhotos');
+  if (saveToPhotos) {
+    if (isIOS()) {
+      saveToPhotos.checked = true;
+      state.saveToPhotos = true;
+    } else {
+      saveToPhotos.checked = false;
+      state.saveToPhotos = false;
+    }
+    saveToPhotos.onchange = e => { state.saveToPhotos = e.target.checked; };
+    diag('saveToPhotos initialized to ' + state.saveToPhotos + ' (iOS=' + isIOS() + ')');
+  }
+
   const snapshotBtn = $('snapshot');
   if (snapshotBtn) snapshotBtn.onclick = snapshot;
 
@@ -743,6 +746,9 @@ export function bindUI() {
 
   const exportBtn = $('export');
   if (exportBtn) exportBtn.onclick = exportBundle;
+
+  const savePhotosBtn = $('savePhotos');
+  if (savePhotosBtn) savePhotosBtn.onclick = exportToPhotos;
 
   syncColorInputs();
   renderSources();
