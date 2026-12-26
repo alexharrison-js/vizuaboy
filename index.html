@@ -5,11 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=6">
+<link rel="stylesheet" href="./styles.css?v=7">
 </head>
 <body>
 
-<!-- Diagnostic banner (collapsible) -->
 <div id="boot-diag" style="display:block;position:sticky;top:0;z-index:99998;background:#1a0a0d;color:#ffb3b3;border-bottom:2px solid #ff6b6b;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-word">
   <div style="padding:6px 12px;border-bottom:1px solid #ff6b6b55;display:flex;align-items:center;justify-content:space-between;gap:10px">
     <strong style="color:#ffb3b3">VIZUABOY BOOT DIAGNOSTIC</strong>
@@ -18,7 +17,6 @@
   <div id="boot-diag-lines" style="padding:10px 14px;white-space:pre-wrap;max-height:38vh;overflow:auto">Initializing…</div>
 </div>
 
-<!-- Floating always-visible toggle button (fixed to viewport, bottom-right) -->
 <button id="boot-diag-toggle"
         style="position:fixed;bottom:14px;right:14px;z-index:99999;
                background:#1a0a0d;color:#ffb3b3;border:2px solid #ff6b6b;
@@ -42,19 +40,14 @@
     if (collapsed) {
       wrap.style.display = 'none';
       toggle.textContent = 'DIAG: SHOW';
-      toggle.style.background = '#2a0f12';
-      toggle.style.color = '#ffb3b3';
       try { localStorage.setItem(STORAGE_KEY, '1'); } catch (e) {}
     } else {
       wrap.style.display = 'block';
       toggle.textContent = 'DIAG: HIDE';
-      toggle.style.background = '#1a0a0d';
-      toggle.style.color = '#ffb3b3';
       try { localStorage.setItem(STORAGE_KEY, '0'); } catch (e) {}
     }
   }
 
-  // Restore state
   try {
     if (localStorage.getItem(STORAGE_KEY) === '1') {
       setCollapsed(true);
@@ -84,7 +77,6 @@
     while (lines.length > 60) lines.shift();
     if (body) body.textContent = lines.join('\n');
     if (countEl) countEl.textContent = lines.length + ' lines';
-    // Also bump the toggle button to show there are new messages
     if (wrap.style.display === 'none') {
       toggle.style.borderColor = '#ffcc00';
     }
@@ -161,7 +153,7 @@
 
   var missing = [];
   Promise.all(EXPECTED.map(function (path) {
-    return fetch(path + '?v=6', { cache: 'no-store' }).then(function (res) {
+    return fetch(path + '?v=7', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
     }).catch(function (err) {
       missing.push(path + ' -> ' + (err.message || 'fetch failed'));
@@ -179,7 +171,6 @@
   setTimeout(function () {
     if (!window.__VIZUABOY_BOOTED__) {
       diag('WATCHDOG: main.js never ran after 3s.');
-      diag('=> Likely a module import failure or stale cache.');
     } else {
       diag('WATCHDOG: main.js executed OK');
     }
@@ -236,12 +227,17 @@
       <div class="ph"><span>SESSION SOURCES</span><span id="sourceCount">0 FILES</span></div>
       <div class="pb">
         <div class="filezone picker-wrap" id="drop">
-          <strong>＋ Tap or drop audio, stems or MIDI here</strong>
+          <strong>＋ Tap or drop audio, video, stems or MIDI here</strong>
           WAV · AIFF · MP3 · M4A · OGG · FLAC · AAC · MIDI<br>
-          <span class="small">Multiple files supported · files stay on your device</span>
+          <span class="small">Video containers accepted — MP4 · MOV · WEBM · M4V (audio extracted automatically)</span>
           <input id="files" class="picker-input" type="file" multiple
-                 accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.mid,.midi">
+                 accept="audio/*,video/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.weba,.mp4,.mov,.m4v,.mid,.midi">
         </div>
+
+        <label class="check" style="margin-top:10px">
+          <input type="checkbox" id="useVideoBoth">
+          <span>Use video's audio + picture from the same file (auto-set background)</span>
+        </label>
 
         <div id="tracks" style="margin-top:8px"><div class="small">No audio tracks loaded yet.</div></div>
         <div class="midi-info" id="midiInfo" style="margin-top:8px">
@@ -258,10 +254,10 @@
       <div class="ph"><span>BACKGROUND MEDIA / DISTORTION</span><span id="bgMediaStatus" class="muted">NONE</span></div>
       <div class="pb">
         <div class="filezone picker-wrap" id="bgDrop">
-          <strong>＋ Tap or drop an image or short video as background</strong>
-          PNG · JPG · WEBP · MP4 · WEBM · MOV<br>
+          <strong>＋ Tap or drop an image or video as background</strong>
+          PNG · JPG · WEBP · MP4 · WEBM · MOV · M4V<br>
           <span class="small">The visualizer warps and reacts to your background in real time</span>
-          <input id="bgFiles" class="picker-input" type="file" accept="image/*,video/*">
+          <input id="bgFiles" class="picker-input" type="file" accept="image/*,video/*,.mov,.mp4,.m4v,.webm">
         </div>
 
         <div class="field" style="margin-top:10px">
@@ -370,6 +366,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=6"></script>
+<script type="module" src="./src/main.js?v=7"></script>
 </body>
 </html>
