@@ -65,10 +65,11 @@ export function showUploadProgress(visible, label, pct, mode) {
   lbl.className = 'upload-progress-label' + (mode ? ' ' + mode : '');
 }
 
-const AUDIO_EXTS = ['wav', 'aif', 'aiff', 'mp3', 'm4a', 'ogg', 'oga', 'flac', 'aac', 'opus', 'webm', 'weba'];
+const AUDIO_EXTS = ['wav', 'aif', 'aiff', 'mp3', 'm4a', 'ogg', 'oga', 'flac', 'aac', 'opus', 'weba'];
+const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
+const AUDIO_VIDEO_EXTS = [...AUDIO_EXTS, 'webm']; // .webm may be audio-only or video+audio
 const MIDI_EXTS = ['mid', 'midi'];
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
-const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv'];
 
 function extOf(name) {
   const i = name.lastIndexOf('.');
@@ -98,6 +99,24 @@ function readFileWithProgress(file, onProgress) {
   });
 }
 
+function isVideoFile(f) {
+  const ext = extOf(f.name);
+  if (VIDEO_EXTS.includes(ext)) return true;
+  if (f.type.startsWith('video/')) return true;
+  return false;
+}
+
+function isAudioFile(f) {
+  const ext = extOf(f.name);
+  if (AUDIO_EXTS.includes(ext)) return true;
+  if (f.type.startsWith('audio/')) return true;
+  return false;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   loadFiles — now supports video files (audio extraction)
+   ───────────────────────────────────────────────────────────── */
+
 async function loadFiles(fileList) {
   unlockAudio();
 
@@ -110,6 +129,9 @@ async function loadFiles(fileList) {
   }
 
   diag(`loadFiles called with ${files.length} file(s): ${files.map(f => `${f.name} (${fmtBytes(f.size)})`).join(', ')}`);
+
+  const useBoth = $('useVideoBoth') && $('useVideoBoth').checked;
+  diag('useVideoBoth: ' + useBoth);
 
   const total = files.length;
   let okCount = 0;
@@ -128,7 +150,8 @@ async function loadFiles(fileList) {
     const f = files[idx];
     const ext = extOf(f.name);
     const isMidi = MIDI_EXTS.includes(ext);
-    const isAudio = f.type.startsWith('audio/') || AUDIO_EXTS.includes(ext);
+    const isVideo = isVideoFile(f);
+    const isAudio = isAudioFile(f);
 
     const basePct = (idx / total) * 100;
     const stepPct = (1 / total) * 100;
@@ -157,57 +180,90 @@ async function loadFiles(fileList) {
         continue;
       }
 
+      // Video file → extract audio as media element source
+      if (isVideo) {
+        diag(`[${idx + 1}/${total}] video file ${f.name} (${fmtBytes(f.size)}) — extracting audio`);
+
+        setStep(0.2, `[${idx + 1}/${total}] Extracting audio from ${f.name}…`, '');
+
+        const source = addMediaElementSource(f.name, f, { asVideo: true });
+
+        await new Promise((resolve, reject) => {
+          const el = source.audioEl;
+          if (el.readyState >= 1 && isFinite(el.duration)) { resolve(); return; }
+
+          const timeout = setTimeout(() => {
+            reject(Error('video metadata load timed out (25s)'));
+          }, 25000);
+
+          const onMeta = () => { clearTimeout(timeout); resolve(); };
+          const onErr = () => {
+            clearTimeout(timeout);
+            const code = el.error?.code;
+            const map = { 1: 'aborted', 2: 'network', 3: 'decode', 4: 'format not supported' };
+            reject(Error('video load error: ' + (map[code] || 'unknown')));
+          };
+
+          el.addEventListener('loadedmetadata', onMeta, { once: true });
+          el.addEventListener('error', onErr, { once: true });
+          try { el.load(); } catch {}
+        });
+
+        source.duration = source.audioEl.duration;
+        diag(`video audio ready: ${source.duration.toFixed(1)}s, ${source.audioEl.videoWidth || 0}x${source.audioEl.videoHeight || 0}`);
+
+        // If "Use video's audio + picture" is checked, also assign as background
+        if (useBoth) {
+          try {
+            diag('useVideoBoth on → also setting as background');
+            setStep(0.7, `[${idx + 1}/${total}] Setting background from ${f.name}…`, '');
+            const media = await loadBackgroundFile(f);
+            const statusEl = $('bgMediaStatus');
+            if (statusEl) statusEl.textContent = media.type.toUpperCase() + ' · ' + media.width + '×' + media.height;
+            diag('background set from video: ' + media.width + '×' + media.height);
+          } catch (bgErr) {
+            diag('background setup failed: ' + (bgErr?.message || bgErr));
+            errors.push(`Background from ${f.name}: ${bgErr?.message || bgErr}`);
+          }
+        }
+
+        okCount++;
+        setStep(1, `[${idx + 1}/${total}] Loaded video audio: ${f.name} (${source.duration.toFixed(1)}s)`, 'done');
+        setStatus('Loaded video audio: ' + f.name + ' (' + source.duration.toFixed(1) + 's)');
+        diag(`audio loaded from video: ${f.name}`);
+        continue;
+      }
+
+      // Pure audio file
       if (isAudio) {
         diag(`[${idx + 1}/${total}] audio ${f.name} (${fmtBytes(f.size)})`);
 
-        // iOS: skip decodeAudioData entirely — it blocks main thread on M4A/MP3.
-        // Use media element path instead.
         if (isIOS()) {
-          diag(`iOS detected — using media element path for ${f.name}`);
-
+          diag(`iOS — using media element path`);
           setStep(0.3, `[${idx + 1}/${total}] Attaching media element: ${f.name}`, '');
 
-          const source = addMediaElementSource(f.name, f);
+          const source = addMediaElementSource(f.name, f, { asVideo: false });
 
-          // Wait for metadata so we have duration
           await new Promise((resolve, reject) => {
             const el = source.audioEl;
-            if (el.readyState >= 1 && isFinite(el.duration)) {
-              resolve();
-              return;
-            }
-
-            const timeout = setTimeout(() => {
-              reject(Error('audio metadata load timed out (20s)'));
-            }, 20000);
-
-            const onMeta = () => {
-              clearTimeout(timeout);
-              resolve();
-            };
-            const onErr = () => {
-              clearTimeout(timeout);
-              reject(Error('audio element failed to load: ' + (el.error?.message || 'unknown')));
-            };
-
+            if (el.readyState >= 1 && isFinite(el.duration)) { resolve(); return; }
+            const timeout = setTimeout(() => reject(Error('audio metadata load timed out (20s)')), 20000);
+            const onMeta = () => { clearTimeout(timeout); resolve(); };
+            const onErr = () => { clearTimeout(timeout); reject(Error('audio element load error')); };
             el.addEventListener('loadedmetadata', onMeta, { once: true });
             el.addEventListener('error', onErr, { once: true });
             try { el.load(); } catch {}
           });
 
           source.duration = source.audioEl.duration;
-          diag(`iOS media element ready: ${source.duration.toFixed(1)}s`);
-
           okCount++;
           setStep(1, `[${idx + 1}/${total}] Loaded: ${f.name} (${source.duration.toFixed(1)}s)`, 'done');
           setStatus('Loaded ' + f.name + ' (' + source.duration.toFixed(1) + 's)');
-          diag(`audio loaded (iOS media element): ${f.name}`);
+          diag(`audio loaded (iOS): ${f.name}`);
           continue;
         }
 
-        // Non-iOS: decodeAudioData path
-        diag(`[${idx + 1}/${total}] non-iOS — using decodeAudioData for ${f.name}`);
-
+        // Non-iOS decodeAudioData path
         setStep(0.05, `[${idx + 1}/${total}] Reading ${f.name} (${fmtBytes(f.size)})`, '');
 
         const arrayBuffer = await readFileWithProgress(f, frac => {
@@ -230,7 +286,6 @@ async function loadFiles(fileList) {
         } catch (err) {
           throw Error(`decode failed (${err?.message || 'unknown'}). Try WAV, MP3, or M4A.`);
         }
-
         const decodeMs = Math.round(performance.now() - decodeStart);
         diag(`decoded in ${decodeMs}ms: ${buffer.duration.toFixed(1)}s, ${buffer.sampleRate}Hz, ${buffer.numberOfChannels}ch`);
 
@@ -245,10 +300,10 @@ async function loadFiles(fileList) {
         continue;
       }
 
-      const msg = `Unsupported file "${f.name}". Audio: WAV/MP3/M4A/OGG/FLAC/AIFF. MIDI: .mid/.midi`;
+      const msg = `Unsupported file "${f.name}". Audio: WAV/MP3/M4A/OGG/FLAC/AIFF. Video: MP4/MOV/WEBM/M4V. MIDI: .mid/.midi`;
       errors.push(msg);
       setStep(1, `[${idx + 1}/${total}] Skipped: ${f.name}`, 'error');
-      diag('unsupported: ' + f.name);
+      diag('unsupported: ' + f.name + ' (' + (f.type || ext) + ')');
     } catch (err) {
       const reason = err?.message || String(err);
       const msg = `Failed: "${f.name}" — ${reason}`;
@@ -341,7 +396,7 @@ function renderSources() {
 
       const name = document.createElement('span');
       name.className = 'src-name';
-      name.textContent = s.name;
+      name.textContent = s.name + (s.fromVideo ? ' (video)' : '');
       const dur = s.buffer ? s.buffer.duration : (s.duration || (s.audioEl?.duration) || 0);
       name.title = s.name + ' · ' + dur.toFixed(1) + 's';
 
@@ -403,7 +458,7 @@ function renderDriverSelect() {
     if (s.kind !== 'audio') continue;
     const opt = document.createElement('option');
     opt.value = s.id;
-    opt.textContent = s.name;
+    opt.textContent = s.name + (s.fromVideo ? ' (video)' : '');
     sel.append(opt);
   }
 
@@ -456,7 +511,7 @@ export function bindUI() {
             playBtn.textContent = 'Ⅱ PAUSE';
             setStatus('Playing · ' + state.sources.filter(s => s.kind === 'audio').length + ' source(s)');
           } else {
-            showError('No audio loaded. Drop a WAV, MP3 or M4A first.');
+            showError('No audio loaded. Drop a WAV, MP3, M4A, or video file first.');
             setStatus('Load audio first');
           }
         } catch (err) {
