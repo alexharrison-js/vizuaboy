@@ -3,6 +3,11 @@ import { state, activeAudio } from './state.js';
 let ctx = null, master = null, dest = null, mixAnalyser = null;
 let startTime = 0, offset = 0;
 
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+               (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+export function isIOS() { return IS_IOS; }
+
 export function ensureAudio() {
   if (ctx) return ctx;
 
@@ -27,11 +32,6 @@ export function ensureAudio() {
 export function getContext() { return ctx; }
 export function getOutputStream() { return dest ? dest.stream : null; }
 
-/**
- * Synchronously resume the AudioContext. Call this INSIDE a user gesture
- * (change handler, click handler) BEFORE any await. On iOS Safari/Chrome
- * this is what unlocks Web Audio for decoding and playback.
- */
 export function unlockAudio() {
   try {
     ensureAudio();
@@ -43,11 +43,90 @@ export function unlockAudio() {
   }
 }
 
+function diag(msg) {
+  if (typeof window.vizuaboyDiag === 'function') window.vizuaboyDiag(msg);
+  else console.log('[vizuaboy]', msg);
+}
+
+/* ─────────────────────────────────────────────────────────────
+   iOS PATH: media element → analyser, no decode needed
+   ───────────────────────────────────────────────────────────── */
+
 /**
- * Decode an ArrayBuffer using decodeAudioData with a 45s timeout.
- * If it fails or hangs, reject with a descriptive error so the caller can
- * fall back to the <audio> element decoder on iOS.
+ * On iOS, decodeAudioData blocks the main thread indefinitely for M4A/MP3.
+ * The reliable path is to use an HTMLAudioElement as the audio source,
+ * route it through a MediaElementAudioSourceNode into an AnalyserNode for
+ * visualization, and play it directly for audio output.
+ *
+ * The source object has no AudioBuffer, so:
+ *  - playback works via HTMLAudioElement.play()
+ *  - analysis works via the AnalyserNode
+ *  - export works via MediaRecorder capturing canvas + audio stream,
+ *    with the media element's output routed to MediaStreamDestination
+ *
+ * This function creates the source object, attaches the audio element,
+ * and returns it. It does NOT need to wait for decode.
  */
+export function addMediaElementSource(name, file) {
+  ensureAudio();
+
+  const url = URL.createObjectURL(file);
+
+  const audioEl = document.createElement('audio');
+  audioEl.src = url;
+  audioEl.preload = 'auto';
+  audioEl.crossOrigin = 'anonymous';
+  audioEl.playsInline = true;
+  audioEl.setAttribute('playsinline', '');
+  // Keep it muted while we attach the analyser; we'll unmute on play
+  audioEl.muted = false;
+
+  // Media element source — only works once per element
+  let mediaSource;
+  try {
+    mediaSource = ctx.createMediaElementSource(audioEl);
+  } catch (err) {
+    URL.revokeObjectURL(url);
+    throw Error('createMediaElementSource failed: ' + (err.message || err));
+  }
+
+  const an = ctx.createAnalyser();
+  an.fftSize = 4096;
+  an.smoothingTimeConstant = 0.78;
+
+  const gain = ctx.createGain();
+  gain.gain.value = 1;
+
+  mediaSource.connect(an);
+  an.connect(gain);
+  gain.connect(master);
+  gain.connect(mixAnalyser);
+
+  const s = {
+    id: crypto.randomUUID(),
+    name,
+    kind: 'audio',
+    buffer: null,           // no AudioBuffer on iOS path
+    audioEl,
+    mediaSource,
+    url,
+    duration: 0,            // filled when metadata loads
+    volume: 1,
+    muted: false,
+    _analyser: an,
+    _gain: gain,
+    _node: null,
+  };
+
+  state.sources.push(s);
+  diag(`media element source attached: ${name}`);
+  return s;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   NON-iOS PATH: decodeAudioData as before
+   ───────────────────────────────────────────────────────────── */
+
 function decodeWithAudioContext(arrayBuffer) {
   ensureAudio();
 
@@ -56,9 +135,9 @@ function decodeWithAudioContext(arrayBuffer) {
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        reject(Error('decodeAudioData timed out after 45s'));
+        reject(Error('decodeAudioData timed out after 30s'));
       }
-    }, 45000);
+    }, 30000);
 
     const done = buf => {
       if (settled) return;
@@ -83,157 +162,14 @@ function decodeWithAudioContext(arrayBuffer) {
   });
 }
 
-/**
- * Fallback decoder for iOS: use an <audio> element to let AVFoundation decode
- * the file, then capture it through a MediaElementAudioSourceNode into an
- * OfflineAudioContext (or real-time capture) to obtain an AudioBuffer.
- */
-function decodeWithAudioElement(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const audio = document.createElement('audio');
-    audio.preload = 'auto';
-    audio.muted = true;
-    audio.crossOrigin = 'anonymous';
-    audio.src = url;
-
-    let settled = false;
-    const cleanup = () => {
-      try { audio.pause(); } catch {}
-      try { audio.removeAttribute('src'); audio.load(); } catch {}
-      URL.revokeObjectURL(url);
-    };
-
-    const fail = err => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err instanceof Error ? err : Error(String(err || 'audio element decode failed')));
-    };
-
-    const timeout = setTimeout(() => fail(Error('audio element load timed out')), 20000);
-
-    audio.onerror = () => {
-      clearTimeout(timeout);
-      const code = audio.error?.code;
-      const msg = audio.error?.message || ('code ' + code);
-      fail(Error('audio element error: ' + msg));
-    };
-
-    audio.onloadedmetadata = () => {
-      clearTimeout(timeout);
-      const duration = audio.duration;
-      if (!isFinite(duration) || duration <= 0) {
-        fail(Error('invalid audio duration'));
-        return;
-      }
-
-      // Use real-time capture via MediaElementSource + MediaStreamDestination
-      // Because OfflineAudioContext can't render a MediaElementSource on iOS,
-      // we capture in real time. For very long files this is slow, so we cap
-      // it at 5 minutes and warn.
-      if (duration > 300) {
-        fail(Error(`file is too long (${Math.round(duration)}s) for iOS fallback decoder. Try a shorter clip or convert to MP3.`));
-        return;
-      }
-
-      try {
-        ensureAudio();
-        const src = ctx.createMediaElementSource(audio);
-        const sampleRate = ctx.sampleRate;
-        const length = Math.ceil(duration * sampleRate);
-        const buffer = ctx.createBuffer(2, length, sampleRate);
-        const L = buffer.getChannelData(0);
-        const R = buffer.getChannelData(1);
-
-        // Real-time capture using ScriptProcessor (deprecated but works on iOS)
-        // We write chunks from the media element into our buffer as it plays.
-        const proc = ctx.createScriptProcessor(4096, 2, 2);
-        let written = 0;
-        proc.onaudioprocess = ev => {
-          const inL = ev.inputBuffer.getChannelData(0);
-          const inR = ev.inputBuffer.numberOfChannels > 1
-            ? ev.inputBuffer.getChannelData(1)
-            : inL;
-          const n = Math.min(inL.length, length - written);
-          if (n <= 0) return;
-          for (let i = 0; i < n; i++) {
-            L[written + i] = inL[i];
-            R[written + i] = inR[i];
-          }
-          written += n;
-        };
-
-        src.connect(proc);
-        proc.connect(ctx.destination);
-
-        audio.currentTime = 0;
-        audio.play().then(() => {
-          // Wait for playback to finish or 300s cap
-          const finish = () => {
-            clearTimeout(timeout);
-            settled = true;
-            try { proc.disconnect(); } catch {}
-            try { src.disconnect(); } catch {}
-            // Trim buffer to written length
-            const trimmed = ctx.createBuffer(2, Math.max(1, written), sampleRate);
-            trimmed.copyToChannel(L.subarray(0, written), 0);
-            trimmed.copyToChannel(R.subarray(0, written), 1);
-            cleanup();
-            resolve(trimmed);
-          };
-          const capTimeout = setTimeout(finish, Math.min(duration * 1000 + 2000, 302000));
-          audio.onended = () => { clearTimeout(capTimeout); finish(); };
-        }).catch(err => {
-          fail(Error('audio element play failed: ' + (err.message || err)));
-        });
-      } catch (err) {
-        fail(err);
-      }
-    };
-
-    audio.load();
-  });
-}
-
-/**
- * Public decode: tries decodeAudioData first; on iOS, if it fails, tries the
- * <audio> element fallback. Always gives a clear error if both fail.
- */
-export async function decodeAudioFromArrayBuffer(arrayBuffer, originalFile = null) {
+export async function decodeAudioFromArrayBuffer(arrayBuffer) {
   unlockAudio();
-
-  try {
-    return await decodeWithAudioContext(arrayBuffer);
-  } catch (primaryErr) {
-    console.warn('[vizuaboy] decodeAudioData failed:', primaryErr);
-
-    // Try fallback if we have the original File (iOS AVFoundation path)
-    if (originalFile) {
-      try {
-        const buf = await decodeWithAudioElement(originalFile);
-        console.log('[vizuaboy] fallback decoder succeeded:', buf.duration.toFixed(2) + 's');
-        return buf;
-      } catch (fallbackErr) {
-        console.warn('[vizuaboy] fallback decoder failed:', fallbackErr);
-        throw Error(
-          `Decode failed. Primary: ${primaryErr.message || primaryErr}. ` +
-          `Fallback: ${fallbackErr.message || fallbackErr}. ` +
-          `Try WAV or MP3.`
-        );
-      }
-    }
-
-    throw Error(
-      `Decode failed: ${primaryErr.message || primaryErr}. ` +
-      `Try WAV, MP3, or M4A. On iPhone, convert M4A/MP3 to WAV if decoding fails.`
-    );
-  }
+  return decodeWithAudioContext(arrayBuffer);
 }
 
 export async function decodeAudioFile(file) {
   const ab = await file.arrayBuffer();
-  return decodeAudioFromArrayBuffer(ab, file);
+  return decodeAudioFromArrayBuffer(ab);
 }
 
 export function addAudioBuffer(name, buffer) {
@@ -282,6 +218,8 @@ export function removeSource(id) {
   const s = state.sources[i];
 
   if (s._node) { try { s._node.stop(); } catch {} }
+  if (s.audioEl) { try { s.audioEl.pause(); } catch {} }
+  if (s.url) { try { URL.revokeObjectURL(s.url); } catch {} }
   if (s._gain) { try { s._gain.disconnect(); } catch {} }
 
   state.sources.splice(i, 1);
@@ -302,17 +240,25 @@ export function setSourceMuted(id, muted) {
 }
 
 export function play() {
-  if (!activeAudio().length) return false;
+  const audio = activeAudio();
+  if (!audio.length) return false;
 
   unlockAudio();
   stop(false);
 
-  for (const s of activeAudio()) {
-    const src = ctx.createBufferSource();
-    src.buffer = s.buffer;
-    src.connect(s._analyser);
-    src.start(0, Math.min(offset, s.buffer.duration));
-    s._node = src;
+  for (const s of audio) {
+    if (s.audioEl) {
+      // Media element path (iOS)
+      try { s.audioEl.currentTime = Math.min(offset, s.audioEl.duration || 0); } catch {}
+      s.audioEl.play().catch(() => {});
+    } else if (s.buffer) {
+      // AudioBuffer path
+      const src = ctx.createBufferSource();
+      src.buffer = s.buffer;
+      src.connect(s._analyser);
+      src.start(0, Math.min(offset, s.buffer.duration));
+      s._node = src;
+    }
   }
 
   startTime = ctx.currentTime;
@@ -322,6 +268,9 @@ export function play() {
 
 export function stop(reset = true) {
   for (const s of state.sources) {
+    if (s.audioEl) {
+      try { s.audioEl.pause(); } catch {}
+    }
     if (s._node) {
       try { s._node.stop(); } catch {}
       s._node = null;
@@ -335,14 +284,30 @@ export function stop(reset = true) {
 }
 
 export function getTime() {
-  return state.playing && ctx ? offset + (ctx.currentTime - startTime) : offset;
+  if (!state.playing) return offset;
+  // If we have a media element, prefer its currentTime
+  for (const s of activeAudio()) {
+    if (s.audioEl && !isNaN(s.audioEl.currentTime)) return s.audioEl.currentTime;
+  }
+  return ctx ? offset + (ctx.currentTime - startTime) : offset;
 }
 
-export function setOffset(t) { offset = Math.max(0, t); }
+export function setOffset(t) {
+  offset = Math.max(0, t);
+  for (const s of activeAudio()) {
+    if (s.audioEl) {
+      try { s.audioEl.currentTime = t; } catch {}
+    }
+  }
+}
 
 export function getDuration() {
   let max = 0;
-  for (const s of activeAudio()) max = Math.max(max, s.buffer.duration);
+  for (const s of activeAudio()) {
+    if (s.buffer) max = Math.max(max, s.buffer.duration);
+    else if (s.audioEl && isFinite(s.audioEl.duration)) max = Math.max(max, s.audioEl.duration);
+    else if (s.duration) max = Math.max(max, s.duration);
+  }
   return max;
 }
 
@@ -398,33 +363,47 @@ export function stereoFrame(sourceId = 'mix') {
     ? activeAudio()[0]
     : state.sources.find(x => x.id === sourceId);
 
-  if (!s || !s.buffer) return null;
+  if (!s) return null;
 
-  const buf = s.buffer;
-  const L = buf.getChannelData(0);
-  const R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
-  const sr = buf.sampleRate;
-  const t = getTime();
-  const i = Math.floor(t * sr);
-  const win = 2048;
+  // AudioBuffer path
+  if (s.buffer) {
+    const buf = s.buffer;
+    const L = buf.getChannelData(0);
+    const R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+    const sr = buf.sampleRate;
+    const t = getTime();
+    const i = Math.floor(t * sr);
+    const win = 2048;
 
-  const l = L.subarray(i, i + win);
-  const r = R.subarray(i, i + win);
+    const l = L.subarray(i, i + win);
+    const r = R.subarray(i, i + win);
 
-  if (l.length < 16) return null;
+    if (l.length < 16) return null;
 
-  let sum = 0, diff = 0, lE = 0, rE = 0;
-
-  for (let k = 0; k < l.length; k++) {
-    sum += l[k] * r[k];
-    diff += Math.abs(l[k] - r[k]);
-    lE += l[k] * l[k];
-    rE += r[k] * r[k];
+    let sum = 0, diff = 0, lE = 0, rE = 0;
+    for (let k = 0; k < l.length; k++) {
+      sum += l[k] * r[k];
+      diff += Math.abs(l[k] - r[k]);
+      lE += l[k] * l[k];
+      rE += r[k] * r[k];
+    }
+    const corr = sum / Math.max(1e-6, Math.sqrt(lE * rE));
+    const width = diff / Math.max(1e-6, l.length);
+    const bal = (rE - lE) / Math.max(1e-6, rE + lE);
+    return { l, r, corr, width, bal };
   }
 
-  const corr = sum / Math.max(1e-6, Math.sqrt(lE * rE));
-  const width = diff / Math.max(1e-6, l.length);
-  const bal = (rE - lE) / Math.max(1e-6, rE + lE);
-
-  return { l, r, corr, width, bal };
+  // Media element path: derive a pseudo stereoFrame from the analyser time domain
+  const an = s._analyser;
+  if (!an) return null;
+  const time = new Uint8Array(an.fftSize);
+  an.getByteTimeDomainData(time);
+  const half = Math.floor(time.length / 2);
+  const l = new Float32Array(half);
+  const r = new Float32Array(half);
+  for (let i = 0; i < half; i++) {
+    l[i] = (time[i * 2] - 128) / 128;
+    r[i] = (time[i * 2 + 1] - 128) / 128;
+  }
+  return { l, r, corr: 0, width: 0, bal: 0 };
 }
