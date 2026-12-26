@@ -5,45 +5,69 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=5">
+<link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
 
-<div id="boot-diag" style="display:block;position:sticky;top:0;z-index:99999;background:#1a0a0d;color:#ffb3b3;border-bottom:2px solid #ff6b6b;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-word">
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid #ff6b6b55">
+<!-- Diagnostic banner (collapsible) -->
+<div id="boot-diag" style="display:block;position:sticky;top:0;z-index:99998;background:#1a0a0d;color:#ffb3b3;border-bottom:2px solid #ff6b6b;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-word">
+  <div style="padding:6px 12px;border-bottom:1px solid #ff6b6b55;display:flex;align-items:center;justify-content:space-between;gap:10px">
     <strong style="color:#ffb3b3">VIZUABOY BOOT DIAGNOSTIC</strong>
-    <button id="boot-diag-toggle" style="background:#2a0f12;color:#ffb3b3;border:1px solid #ff6b6b;padding:4px 10px;border-radius:4px;font:inherit;font-size:11px;cursor:pointer">HIDE</button>
+    <span id="boot-diag-count" style="color:#ff8888;font-size:11px">0 lines</span>
   </div>
   <div id="boot-diag-lines" style="padding:10px 14px;white-space:pre-wrap;max-height:38vh;overflow:auto">Initializing…</div>
 </div>
+
+<!-- Floating always-visible toggle button (fixed to viewport, bottom-right) -->
+<button id="boot-diag-toggle"
+        style="position:fixed;bottom:14px;right:14px;z-index:99999;
+               background:#1a0a0d;color:#ffb3b3;border:2px solid #ff6b6b;
+               padding:8px 12px;border-radius:6px;
+               font:bold 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+               letter-spacing:.08em;cursor:pointer;
+               box-shadow:0 4px 14px rgba(0,0,0,0.6)">
+  DIAG: SHOW
+</button>
 
 <script>
 (function () {
   var wrap = document.getElementById('boot-diag');
   var body = document.getElementById('boot-diag-lines');
   var toggle = document.getElementById('boot-diag-toggle');
+  var countEl = document.getElementById('boot-diag-count');
   var STORAGE_KEY = 'vizuaboy.diag.collapsed';
   var lines = [];
 
-  // Restore collapsed state
+  function setCollapsed(collapsed) {
+    if (collapsed) {
+      wrap.style.display = 'none';
+      toggle.textContent = 'DIAG: SHOW';
+      toggle.style.background = '#2a0f12';
+      toggle.style.color = '#ffb3b3';
+      try { localStorage.setItem(STORAGE_KEY, '1'); } catch (e) {}
+    } else {
+      wrap.style.display = 'block';
+      toggle.textContent = 'DIAG: HIDE';
+      toggle.style.background = '#1a0a0d';
+      toggle.style.color = '#ffb3b3';
+      try { localStorage.setItem(STORAGE_KEY, '0'); } catch (e) {}
+    }
+  }
+
+  // Restore state
   try {
     if (localStorage.getItem(STORAGE_KEY) === '1') {
-      body.style.display = 'none';
-      toggle.textContent = 'SHOW';
+      setCollapsed(true);
+    } else {
+      setCollapsed(false);
     }
-  } catch (e) {}
+  } catch (e) {
+    setCollapsed(false);
+  }
 
   toggle.addEventListener('click', function () {
-    var collapsed = body.style.display === 'none';
-    if (collapsed) {
-      body.style.display = 'block';
-      toggle.textContent = 'HIDE';
-      try { localStorage.setItem(STORAGE_KEY, '0'); } catch (e) {}
-    } else {
-      body.style.display = 'none';
-      toggle.textContent = 'SHOW';
-      try { localStorage.setItem(STORAGE_KEY, '1'); } catch (e) {}
-    }
+    var currentlyCollapsed = wrap.style.display === 'none';
+    setCollapsed(!currentlyCollapsed);
   });
 
   function stamp() {
@@ -57,8 +81,13 @@
 
   function diag(msg) {
     lines.push('[' + stamp() + '] ' + msg);
-    while (lines.length > 40) lines.shift();
+    while (lines.length > 60) lines.shift();
     if (body) body.textContent = lines.join('\n');
+    if (countEl) countEl.textContent = lines.length + ' lines';
+    // Also bump the toggle button to show there are new messages
+    if (wrap.style.display === 'none') {
+      toggle.style.borderColor = '#ffcc00';
+    }
     try { console.log('[vizuaboy diag]', msg); } catch (e) {}
   }
 
@@ -83,12 +112,14 @@
     diag('UNHANDLED REJECTION: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
   });
 
-  // DOM sanity: elements appear later in the body, so re-check after DOMContentLoaded
   function checkDom() {
     diag('canvas#visual present: ' + !!document.getElementById('visual'));
     diag('#files input present: ' + !!document.getElementById('files'));
     diag('#bgFiles input present: ' + !!document.getElementById('bgFiles'));
     diag('AudioContext available: ' + !!(window.AudioContext || window.webkitAudioContext));
+    diag('canvas.captureStream available: ' + (!!document.getElementById('visual') && typeof document.getElementById('visual').captureStream === 'function'));
+    diag('MediaStreamTrackGenerator available: ' + (typeof window.MediaStreamTrackGenerator !== 'undefined'));
+    diag('VideoFrame available: ' + (typeof window.VideoFrame !== 'undefined'));
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', checkDom);
@@ -130,7 +161,7 @@
 
   var missing = [];
   Promise.all(EXPECTED.map(function (path) {
-    return fetch(path + '?v=5', { cache: 'no-store' }).then(function (res) {
+    return fetch(path + '?v=6', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
     }).catch(function (err) {
       missing.push(path + ' -> ' + (err.message || 'fetch failed'));
@@ -149,7 +180,6 @@
     if (!window.__VIZUABOY_BOOTED__) {
       diag('WATCHDOG: main.js never ran after 3s.');
       diag('=> Likely a module import failure or stale cache.');
-      diag('=> Try: close tab, reopen, or hard-reload.');
     } else {
       diag('WATCHDOG: main.js executed OK');
     }
@@ -340,6 +370,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=5"></script>
+<script type="module" src="./src/main.js?v=6"></script>
 </body>
 </html>
