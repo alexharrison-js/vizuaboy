@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=12">
+<link rel="stylesheet" href="./styles.css?v=13">
 </head>
 <body>
 
@@ -90,7 +90,7 @@
 
   var missing = [];
   Promise.all(EXPECTED.map(function (path) {
-    return fetch(path + '?v=12', { cache: 'no-store' }).then(function (res) {
+    return fetch(path + '?v=13', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
     }).catch(function (err) { missing.push(path + ' -> ' + (err.message || 'fetch failed')); });
   })).then(function () {
@@ -307,6 +307,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=12"></script>
+<script type="module" src="./src/main.js?v=13"></script>
 </body>
 </html>
