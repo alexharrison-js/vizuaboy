@@ -15,7 +15,7 @@ import {
 } from './audio-engine.js';
 import { parseMidi, getBpm } from './midi.js';
 import { resize } from './visual-engine.js';
-import { exportBundle, exportToPhotos, snapshot } from './export.js';
+import { exportBundle, exportToPhotos, snapshot, clearCachedExport, getExportCacheInfo } from './export.js';
 import { loadBackgroundFile, clearBackground } from './background-media.js';
 
 const $ = id => document.getElementById(id);
@@ -719,7 +719,6 @@ export function bindUI() {
   const separateAudio = $('separateAudio');
   if (separateAudio) separateAudio.onchange = e => { state.includeWav = e.target.checked; };
 
-  // Save to Photos toggle — defaults to ON for iOS, OFF elsewhere
   const saveToPhotos = $('saveToPhotos');
   if (saveToPhotos) {
     if (isIOS()) {
@@ -749,6 +748,14 @@ export function bindUI() {
 
   const savePhotosBtn = $('savePhotos');
   if (savePhotosBtn) savePhotosBtn.onclick = exportToPhotos;
+
+  const clearCacheBtn = $('clearExportCache');
+  if (clearCacheBtn) {
+    clearCacheBtn.onclick = () => {
+      clearCachedExport();
+      setStatus('Cached export cleared');
+    };
+  }
 
   syncColorInputs();
   renderSources();
