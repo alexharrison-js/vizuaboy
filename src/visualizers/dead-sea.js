@@ -1,7 +1,7 @@
 // src/visualizers/dead-sea.js
-// Evangelion Dead Sea Scrolls galactic map. Default colors match reference:
-// golden wireframe sphere, magenta/crimson landmasses, amber telemetry.
-// Changing Color Lab primary/secondary/grid/bg overrides those live.
+// Evangelion Dead Sea Scrolls galactic map. Motion now strictly respects
+// state.motion (0 = still), landmasses don't spin, sphere breathing is
+// audio-driven with tiny amplitude. Color Lab aware.
 
 import { makeSeed, makeRng, pick } from './seed-utils.js';
 
@@ -9,19 +9,10 @@ let cachedSeed = 0, cachedRandomness = -1, cachedSalt = 0;
 let cachedPlan = null;
 
 const CALLOUT_TEXTS = [
-  'TOWARDS GALACTIC STATION',
-  'TOWARDS GALACTIC CENTRE',
-  'EXELION-02',
-  'GANTZ-09',
-  'DEUTERON-2',
-  'PERIODIC-88',
-  'DANANG-01',
-  'LILITH-06',
-  'ADAM-01',
-  'SEPHIRA-04',
-  'CF-16-P',
-  'CF-64 AA',
-  '1830-91',
+  'TOWARDS GALACTIC STATION', 'TOWARDS GALACTIC CENTRE',
+  'EXELION-02', 'GANTZ-09', 'DEUTERON-2', 'PERIODIC-88',
+  'DANANG-01', 'LILITH-06', 'ADAM-01', 'SEPHIRA-04',
+  'CF-16-P', 'CF-64 AA', '1830-91',
 ];
 
 function buildPlan(rng, w, h, randomness) {
@@ -30,7 +21,6 @@ function buildPlan(rng, w, h, randomness) {
     `${10 + Math.floor(rng() * 89)}:${10 + Math.floor(rng() * 89)}-${100 + Math.floor(rng() * 899)}`,
     `${10 + Math.floor(rng() * 89)}:${10 + Math.floor(rng() * 89)}-${100 + Math.floor(rng() * 899)}`,
   ];
-
   const ringDensity = 12 + Math.floor(rng() * 8);
   const tilt = (rng() - 0.5) * 0.25;
 
@@ -60,7 +50,7 @@ function buildPlan(rng, w, h, randomness) {
       rx: 0.28 + rng() * 0.16,
       ry: 0.14 + rng() * 0.14,
       rot: (rng() - 0.5) * 1.0,
-      speed: (rng() > 0.5 ? 1 : -1) * (0.25 + rng() * 0.35),
+      speed: (rng() > 0.5 ? 1 : -1) * (0.15 + rng() * 0.25),
       phase: rng() * 6.28,
     });
   }
@@ -70,6 +60,7 @@ function buildPlan(rng, w, h, randomness) {
 
 export default function deadSea({ g, w, h, t, analysis, state }) {
   const react = state.reactivity / 0.75;
+  const motion = state.motion; // 0..1
   const randomness = Math.max(0, Math.min(1, state.randomness));
   const seed = makeSeed('dead-sea', state, analysis);
 
@@ -84,37 +75,37 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
   const low = analysis ? analysis.low : 0.2;
   const high = analysis ? analysis.high : 0.2;
 
-  // Color Lab mapping with defaults
   const custom = state.paletteName === null || state.paletteName !== 'ember';
-  const cGold   = custom ? state.primary   : '#ffae1a';  // sphere + labels
-  const cAccent = custom ? state.secondary : '#ff5a2a';  // landmass / callouts
-  const cGrid   = custom ? state.grid      : '#6a4a10';  // faint
+  const cGold   = custom ? state.primary   : '#ffae1a';
+  const cAccent = custom ? state.secondary : '#ff5a2a';
   const cBg     = custom && state.bg !== '#101116' ? state.bg : '#000000';
   const cAmber  = custom ? state.primary   : '#ffba28';
 
   const cx = w * 0.48, cy = h * 0.47;
-  const coreR = Math.min(w, h) * (0.27 + rms * 0.04 * react);
+  const coreR = Math.min(w, h) * (0.27 + rms * 0.02 * react); // smaller breathing
 
   g.fillStyle = cBg;
   g.fillRect(0, 0, w, h);
 
-  // 1. Landmass carriers
+  // 1. Landmass carriers — motion-gated, no spinning
   for (const b of cachedPlan.landmasses) {
     const e = analysis ? analysis.bins[b.freqBin] : 0.2;
-    const pulse = 1 + 0.14 * Math.sin(t * 1.8 + b.phase) + e * 0.35 * react;
+    const pulse = 1 + 0.05 * Math.sin(t * 1.2 + b.phase) * motion + e * 0.12 * react;
+    const driftAmp = 12 * motion; // 0 when motion = 0
     g.save();
-    g.translate(b.x + Math.sin(t * 0.7 + b.phase) * 12, b.y + Math.cos(t * 0.6 + b.phase) * 8);
-    g.rotate(b.rot + t * 0.1);
+    g.translate(
+      b.x + Math.sin(t * 0.4 + b.phase) * driftAmp,
+      b.y + Math.cos(t * 0.35 + b.phase) * driftAmp * 0.7
+    );
+    // rotation is fixed per-seed, NOT tied to time
+    g.rotate(b.rot);
 
-    // default magenta-crimson; if custom, use secondary color
-    g.fillStyle = custom
-      ? cAccent
-      : `hsla(${b.hue}, 82%, 52%, ${0.55 + e * 0.35})`;
+    g.fillStyle = custom ? cAccent : `hsla(${b.hue}, 82%, 52%, ${0.55 + e * 0.35})`;
     g.globalAlpha = custom ? (0.55 + e * 0.4) : 1;
     g.beginPath();
     for (let i = 0; i <= 10; i++) {
       const a = (i / 10) * Math.PI * 2;
-      const n = 0.75 + 0.35 * Math.sin(a * 3 + b.phase) + 0.15 * Math.cos(a * 5 + t);
+      const n = 0.75 + 0.35 * Math.sin(a * 3 + b.phase) + 0.15 * Math.cos(a * 5);
       const px = Math.cos(a) * b.rx * pulse * n;
       const py = Math.sin(a) * b.ry * pulse * n;
       i === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
@@ -129,7 +120,7 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
     g.restore();
   }
 
-  // 2. Wireframe sphere
+  // 2. Golden wireframe galactic sphere
   g.save();
   g.translate(cx, cy);
 
@@ -137,7 +128,7 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
   aura.addColorStop(0, cGold);
   aura.addColorStop(0.65, 'rgba(0,0,0,0)');
   aura.addColorStop(1, 'rgba(0,0,0,0)');
-  g.globalAlpha = 0.25 + low * 0.2;
+  g.globalAlpha = 0.22 + low * 0.18;
   g.fillStyle = aura;
   g.beginPath(); g.arc(0, 0, coreR * 1.25, 0, Math.PI * 2); g.fill();
   g.globalAlpha = 1;
@@ -145,7 +136,7 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
   g.rotate(cachedPlan.tilt);
   g.strokeStyle = cGold;
   g.shadowColor = cGold;
-  g.shadowBlur = 10 + high * 16 * react;
+  g.shadowBlur = 8 + high * 12 * react;
 
   const lonCount = cachedPlan.ringDensity;
   for (let i = 0; i < lonCount; i++) {
@@ -168,12 +159,11 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
     g.beginPath(); g.arc(0, yOff * 0.4, rr, 0, Math.PI * 2); g.stroke();
   }
 
-  g.globalAlpha = 0.95;
-  g.lineWidth = 2.4;
+  g.globalAlpha = 0.95; g.lineWidth = 2.4;
   g.beginPath(); g.ellipse(0, 0, coreR * 1.02, coreR * 0.24, 0, 0, Math.PI * 2); g.stroke();
 
   for (const scale of [0.72, 0.48, 0.26]) {
-    const r2 = coreR * scale * (1 + Math.sin(t * 3 + scale * 10) * 0.025 * react);
+    const r2 = coreR * scale * (1 + Math.sin(t * 1.8 + scale * 10) * 0.012 * motion * react);
     g.beginPath(); g.arc(0, 0, r2, 0, Math.PI * 2);
     g.lineWidth = 1.5; g.globalAlpha = 0.8; g.stroke();
     for (let k = -2; k <= 2; k++) {
@@ -182,30 +172,27 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
     }
   }
 
-  g.globalAlpha = 0.85;
-  g.lineWidth = 2;
+  g.globalAlpha = 0.85; g.lineWidth = 2;
   g.beginPath(); g.arc(0, 0, coreR * 1.03, 0, Math.PI * 2); g.stroke();
 
   g.shadowBlur = 0; g.globalAlpha = 1;
   g.restore();
 
-  // 3. Satellite orbits
+  // 3. Satellite orbits — orbit speed scaled by motion (0 = still)
   g.save();
   g.translate(cx, cy);
   for (const o of cachedPlan.orbits) {
-    const rx = o.rx * w * (1 + low * 0.06 * react);
+    const rx = o.rx * w * (1 + low * 0.03 * react);
     const ry = o.ry * h;
     g.save();
-    g.rotate(o.rot + t * 0.08 * o.speed);
-    g.strokeStyle = cGold;
-    g.globalAlpha = 0.65;
-    g.lineWidth = 2.2;
+    g.rotate(o.rot + (motion > 0 ? t * 0.04 * o.speed * motion : 0));
+    g.strokeStyle = cGold; g.globalAlpha = 0.65; g.lineWidth = 2.2;
     g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); g.stroke();
     g.globalAlpha = 1;
 
-    const a = t * o.speed + o.phase;
+    const a = t * o.speed * (0.15 + motion * 0.85) + o.phase;
     g.fillStyle = cAmber;
-    g.beginPath(); g.arc(Math.cos(a) * rx, Math.sin(a) * ry, 4 + rms * 8 * react, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(Math.cos(a) * rx, Math.sin(a) * ry, 4 + rms * 6 * react, 0, Math.PI * 2); g.fill();
     g.restore();
   }
   g.restore();
@@ -216,7 +203,7 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
   g.font = 'bold ' + Math.round(w * 0.028) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
   g.textAlign = 'right';
   cachedPlan.nums.forEach((n, i) => {
-    g.globalAlpha = 0.82 + 0.18 * Math.sin(t * 3 + i);
+    g.globalAlpha = 0.85 + 0.15 * Math.sin(t * 2 + i);
     g.fillText(n, w - w * 0.04, h * 0.14 + i * h * 0.06);
   });
   g.globalAlpha = 1;
@@ -261,7 +248,7 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
   g.globalAlpha = 1;
   g.fillStyle = cAmber;
   for (let x = 0; x < gw; x += 12) {
-    g.fillRect(gx + x, gy, 4, 6 + (analysis ? analysis.rms * 10 : 3));
+    g.fillRect(gx + x, gy, 4, 6 + (analysis ? analysis.rms * 10 * react : 3));
   }
   g.restore();
   g.strokeStyle = cGold; g.lineWidth = 2.5;
