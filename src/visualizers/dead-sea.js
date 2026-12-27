@@ -1,9 +1,7 @@
 // src/visualizers/dead-sea.js
-// Evangelion Dead Sea Scrolls galactic wireframe map. Pure black background,
-// warm golden nested wireframe spheres, orbiting ellipses with satellite nodes,
-// magenta/red/orange landmass carriers with leader lines and amber labels,
-// top-right 3-row amber numeric telemetry, bottom-left amber crosshatch grid
-// with tick ruler. All elements react to audio.
+// Evangelion Dead Sea Scrolls galactic map. Default colors match reference:
+// golden wireframe sphere, magenta/crimson landmasses, amber telemetry.
+// Changing Color Lab primary/secondary/grid/bg overrides those live.
 
 import { makeSeed, makeRng, pick } from './seed-utils.js';
 
@@ -86,20 +84,33 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
   const low = analysis ? analysis.low : 0.2;
   const high = analysis ? analysis.high : 0.2;
 
+  // Color Lab mapping with defaults
+  const custom = state.paletteName === null || state.paletteName !== 'ember';
+  const cGold   = custom ? state.primary   : '#ffae1a';  // sphere + labels
+  const cAccent = custom ? state.secondary : '#ff5a2a';  // landmass / callouts
+  const cGrid   = custom ? state.grid      : '#6a4a10';  // faint
+  const cBg     = custom && state.bg !== '#101116' ? state.bg : '#000000';
+  const cAmber  = custom ? state.primary   : '#ffba28';
+
   const cx = w * 0.48, cy = h * 0.47;
   const coreR = Math.min(w, h) * (0.27 + rms * 0.04 * react);
 
-  g.fillStyle = '#000000';
+  g.fillStyle = cBg;
   g.fillRect(0, 0, w, h);
 
-  // 1. Magenta/red/orange landmass carriers
+  // 1. Landmass carriers
   for (const b of cachedPlan.landmasses) {
     const e = analysis ? analysis.bins[b.freqBin] : 0.2;
     const pulse = 1 + 0.14 * Math.sin(t * 1.8 + b.phase) + e * 0.35 * react;
     g.save();
     g.translate(b.x + Math.sin(t * 0.7 + b.phase) * 12, b.y + Math.cos(t * 0.6 + b.phase) * 8);
     g.rotate(b.rot + t * 0.1);
-    g.fillStyle = `hsla(${b.hue}, 82%, 52%, ${0.55 + e * 0.35})`;
+
+    // default magenta-crimson; if custom, use secondary color
+    g.fillStyle = custom
+      ? cAccent
+      : `hsla(${b.hue}, 82%, 52%, ${0.55 + e * 0.35})`;
+    g.globalAlpha = custom ? (0.55 + e * 0.4) : 1;
     g.beginPath();
     for (let i = 0; i <= 10; i++) {
       const a = (i / 10) * Math.PI * 2;
@@ -109,26 +120,31 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
       i === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
     }
     g.closePath(); g.fill();
+    g.globalAlpha = 1;
 
-    g.fillStyle = `hsla(${(b.hue + 20) % 360}, 95%, 68%, ${0.35 + e * 0.4})`;
+    g.fillStyle = cAccent;
+    g.globalAlpha = 0.35 + e * 0.4;
     g.beginPath(); g.ellipse(0, 0, b.rx * 0.45, b.ry * 0.45, 0, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 1;
     g.restore();
   }
 
-  // 2. Golden wireframe galactic sphere
+  // 2. Wireframe sphere
   g.save();
   g.translate(cx, cy);
 
   const aura = g.createRadialGradient(0, 0, coreR * 0.2, 0, 0, coreR * 1.25);
-  aura.addColorStop(0, `rgba(255, 190, 40, ${0.28 + low * 0.25})`);
-  aura.addColorStop(0.65, 'rgba(255, 130, 10, 0.12)');
+  aura.addColorStop(0, cGold);
+  aura.addColorStop(0.65, 'rgba(0,0,0,0)');
   aura.addColorStop(1, 'rgba(0,0,0,0)');
+  g.globalAlpha = 0.25 + low * 0.2;
   g.fillStyle = aura;
   g.beginPath(); g.arc(0, 0, coreR * 1.25, 0, Math.PI * 2); g.fill();
+  g.globalAlpha = 1;
 
   g.rotate(cachedPlan.tilt);
-  g.strokeStyle = '#ffae1a';
-  g.shadowColor = '#ff9900';
+  g.strokeStyle = cGold;
+  g.shadowColor = cGold;
   g.shadowBlur = 10 + high * 16 * react;
 
   const lonCount = cachedPlan.ringDensity;
@@ -181,12 +197,14 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
     const ry = o.ry * h;
     g.save();
     g.rotate(o.rot + t * 0.08 * o.speed);
-    g.strokeStyle = `hsla(${32 + (o.speed > 0 ? 10 : 25)}, 95%, 58%, 0.7)`;
+    g.strokeStyle = cGold;
+    g.globalAlpha = 0.65;
     g.lineWidth = 2.2;
     g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); g.stroke();
+    g.globalAlpha = 1;
 
     const a = t * o.speed + o.phase;
-    g.fillStyle = '#fff2a8';
+    g.fillStyle = cAmber;
     g.beginPath(); g.arc(Math.cos(a) * rx, Math.sin(a) * ry, 4 + rms * 8 * react, 0, Math.PI * 2); g.fill();
     g.restore();
   }
@@ -194,13 +212,14 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
 
   // 4. Top-right numeric telemetry
   g.save();
-  g.fillStyle = '#ffba28';
+  g.fillStyle = cAmber;
   g.font = 'bold ' + Math.round(w * 0.028) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
   g.textAlign = 'right';
   cachedPlan.nums.forEach((n, i) => {
     g.globalAlpha = 0.82 + 0.18 * Math.sin(t * 3 + i);
     g.fillText(n, w - w * 0.04, h * 0.14 + i * h * 0.06);
   });
+  g.globalAlpha = 1;
   g.restore();
 
   // 5. Callouts + leader lines
@@ -209,17 +228,17 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
   g.textAlign = 'left';
   for (const b of cachedPlan.landmasses.slice(0, 8)) {
     const ax = b.leaderSide === 'left' ? w * 0.04 : w * 0.66;
-    g.strokeStyle = '#ffa020'; g.lineWidth = 2;
+    g.strokeStyle = cGold; g.lineWidth = 2;
     g.beginPath();
     g.moveTo(b.x, b.y);
     g.lineTo(b.x + (b.leaderSide === 'left' ? -40 : 40), b.y);
     g.lineTo(ax + (b.leaderSide === 'left' ? 140 : 0), b.y);
     g.stroke();
 
-    g.fillStyle = '#ff6a1a';
+    g.fillStyle = cAccent;
     g.beginPath(); g.arc(b.x, b.y, 4, 0, Math.PI * 2); g.fill();
 
-    g.fillStyle = '#ffb84d';
+    g.fillStyle = cAmber;
     let ty = b.y - 10;
     for (const word of b.label.split(' ')) {
       g.fillText(word, ax, ty);
@@ -232,26 +251,29 @@ export default function deadSea({ g, w, h, t, analysis, state }) {
   const gx = w * 0.035, gy = h * 0.80, gw = w * 0.34, gh = h * 0.15;
   g.save();
   g.beginPath(); g.rect(gx, gy, gw, gh); g.clip();
-  g.strokeStyle = '#ff9d1a'; g.lineWidth = 1.2;
+  g.strokeStyle = cGold; g.globalAlpha = 0.7; g.lineWidth = 1.2;
   for (let x = -gh; x < gw + gh; x += 8) {
     g.beginPath(); g.moveTo(gx + x, gy); g.lineTo(gx + x + gh, gy + gh); g.stroke();
   }
   for (let x = -gh; x < gw + gh; x += 8) {
     g.beginPath(); g.moveTo(gx + x + gh, gy); g.lineTo(gx + x, gy + gh); g.stroke();
   }
-  g.fillStyle = '#ffba28';
+  g.globalAlpha = 1;
+  g.fillStyle = cAmber;
   for (let x = 0; x < gw; x += 12) {
     g.fillRect(gx + x, gy, 4, 6 + (analysis ? analysis.rms * 10 : 3));
   }
   g.restore();
-  g.strokeStyle = '#ffae28'; g.lineWidth = 2.5;
+  g.strokeStyle = cGold; g.lineWidth = 2.5;
   g.strokeRect(gx, gy, gw, gh);
 
   // 7. Scanlines + flash
   g.fillStyle = 'rgba(0,0,0,0.16)';
   for (let y = 0; y < h; y += 3) g.fillRect(0, y, w, 1);
   if (high > 0.45 || rms > 0.3) {
-    g.fillStyle = `rgba(255, 190, 60, ${Math.min(0.14, rms * 0.25)})`;
+    g.fillStyle = cGold;
+    g.globalAlpha = Math.min(0.14, rms * 0.25);
     g.fillRect(0, 0, w, h);
+    g.globalAlpha = 1;
   }
 }
