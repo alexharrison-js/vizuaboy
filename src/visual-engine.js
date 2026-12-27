@@ -14,6 +14,12 @@ import chromatic from './visualizers/chromatic-prism.js';
 import pointcloud from './visualizers/point-cloud.js';
 import glitch from './visualizers/glitch-mosaic.js';
 import dashboard from './visualizers/dashboard/index.js';
+import datamosh from './visualizers/datamosh.js';
+import algeventual from './visualizers/algeventual.js';
+import pangMarta from './visualizers/pang-marta.js';
+import strangeProjectors from './visualizers/strange-projectors.js';
+import psychofuturist from './visualizers/psychofuturist.js';
+import thermal from './visualizers/thermal.js';
 
 const MODES = {
   terrain,
@@ -27,6 +33,12 @@ const MODES = {
   pointcloud,
   glitch,
   dashboard,
+  datamosh,
+  algeventual,
+  pang: pangMarta,
+  strange: strangeProjectors,
+  psycho: psychofuturist,
+  thermal,
 };
 
 let canvas, ctx, raf = 0, last = 0;
