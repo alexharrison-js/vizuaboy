@@ -23,28 +23,23 @@ import thermal from './visualizers/thermal.js';
 import magi from './visualizers/magi.js';
 import deadSea from './visualizers/dead-sea.js';
 import angel from './visualizers/angel.js';
+import neonStreams from './visualizers/neon-streams.js';
+import eyeHelix from './visualizers/eye-helix.js';
+import aesDistort from './visualizers/aes-distort.js';
 
 const MODES = {
-  terrain,
-  orbit,
-  bars,
-  particles,
-  hybrid,
-  minimal,
-  y2k,
-  chromatic,
-  pointcloud,
-  glitch,
-  dashboard,
-  datamosh,
-  algeventual,
+  terrain, orbit, bars, particles, hybrid, minimal,
+  y2k, chromatic, pointcloud, glitch, dashboard,
+  datamosh, algeventual,
   pang: pangMarta,
   strange: strangeProjectors,
   psycho: psychofuturist,
-  thermal,
-  magi,
+  thermal, magi,
   dead_sea: deadSea,
   angel,
+  neon_streams: neonStreams,
+  eye_helix: eyeHelix,
+  aes_distort: aesDistort,
 };
 
 let canvas, ctx, raf = 0, last = 0;
@@ -83,7 +78,6 @@ export function getCanvas() { return canvas; }
 function loop(ts) {
   const dt = Math.min(0.05, (ts - last) / 1000 || 0);
   last = ts;
-
   const speed = 0.2 + state.motion * 2.2;
   state.phase += dt * speed;
 
@@ -92,21 +86,15 @@ function loop(ts) {
   liveStereo = stereoFrame(state.driverId);
 
   syncBackgroundPlayback(state.playing, getTime());
-  try {
-    render(ts / 1000, dt);
-  } catch (err) {
-    reportRenderError(state.mode, err);
-  }
+  try { render(ts / 1000, dt); }
+  catch (err) { reportRenderError(state.mode, err); }
 
   raf = requestAnimationFrame(loop);
 }
 
 export function render(t, dt) {
   if (!ctx) return;
-
-  const g = ctx;
-  const w = canvas.width;
-  const h = canvas.height;
+  const g = ctx, w = canvas.width, h = canvas.height;
 
   if (state.mode !== 'dashboard' || state.bgMedia) {
     g.fillStyle = state.bg;
@@ -116,15 +104,8 @@ export function render(t, dt) {
   let bgDrawn = false;
   if (state.bgMedia) {
     try {
-      bgDrawn = drawDistortedBackground({
-        g, w, h, t,
-        analysis: liveAnalysis,
-        analysisState,
-        state,
-      });
-    } catch (err) {
-      reportRenderError('background', err);
-    }
+      bgDrawn = drawDistortedBackground({ g, w, h, t, analysis: liveAnalysis, analysisState, state });
+    } catch (err) { reportRenderError('background', err); }
   }
 
   const viz = MODES[state.mode] || hybrid;
@@ -139,15 +120,10 @@ export function render(t, dt) {
     });
   } catch (err) {
     reportRenderError(state.mode, err);
-    // fallback draw so canvas isn't frozen blank
-    g.fillStyle = '#111';
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = '#ff6b6b';
-    g.font = '24px ui-monospace,monospace';
-    g.fillText('MODE ERROR: ' + state.mode, 40, 60);
+    g.fillStyle = '#111'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#ff6b6b'; g.font = '24px ui-monospace,monospace';
+    g.fillText('MODE ERROR', 40, 60);
   }
 }
 
-export function stopVisual() {
-  cancelAnimationFrame(raf);
-}
+export function stopVisual() { cancelAnimationFrame(raf); }
