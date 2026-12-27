@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=9">
+<link rel="stylesheet" href="./styles.css?v=10">
 </head>
 <body>
 
@@ -143,12 +143,18 @@
     './src/visualizers/dashboard/roll.js',
     './src/visualizers/dashboard/aux.js',
     './src/visualizers/dashboard/lanes.js',
-    './src/visualizers/dashboard/keys.js'
+    './src/visualizers/dashboard/keys.js',
+    './src/visualizers/datamosh.js',
+    './src/visualizers/algeventual.js',
+    './src/visualizers/pang-marta.js',
+    './src/visualizers/strange-projectors.js',
+    './src/visualizers/psychofuturist.js',
+    './src/visualizers/thermal.js'
   ];
 
   var missing = [];
   Promise.all(EXPECTED.map(function (path) {
-    return fetch(path + '?v=9', { cache: 'no-store' }).then(function (res) {
+    return fetch(path + '?v=10', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
     }).catch(function (err) {
       missing.push(path + ' -> ' + (err.message || 'fetch failed'));
@@ -266,6 +272,7 @@
             <option value="dissolve">Particle Dissolve</option>
             <option value="feedback">Feedback Echo / Trail</option>
             <option value="y2k">Y2K CRT Distortion</option>
+            <option value="thermal">Thermal / False-Color Infrared</option>
           </select>
         </div>
         <div class="field"><label>BACKGROUND OPACITY <b id="bgOpacityVal">85%</b></label><input id="bgOpacity" type="range" min="0" max="100" value="85"></div>
@@ -291,6 +298,12 @@
           <button data-mode="glitch">GLITCH MOSAIC</button>
           <button data-mode="hybrid">HYBRID</button>
           <button data-mode="minimal">MINIMAL</button>
+          <button data-mode="datamosh">DATAMOSH</button>
+          <button data-mode="algeventual">ALGEVENTUAL</button>
+          <button data-mode="pang">PANG MARTA</button>
+          <button data-mode="strange">STRANGE PROJ</button>
+          <button data-mode="psycho">PSYCHOFUTURIST</button>
+          <button data-mode="thermal">THERMAL / FALSE COLOR</button>
         </div>
         <div class="field" style="margin-top:15px"><label>REACTIVITY <b id="reactVal">75%</b></label><input id="react" type="range" min="0" max="150" value="75"></div>
         <div class="field"><label>MOTION / SPEED <b id="speedVal">50%</b></label><input id="speed" type="range" min="0" max="100" value="50"></div>
@@ -370,6 +383,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=9"></script>
+<script type="module" src="./src/main.js?v=10"></script>
 </body>
 </html>
