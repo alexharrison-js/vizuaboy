@@ -51,6 +51,16 @@ let canvas, ctx, raf = 0, last = 0;
 let analysisState = createAnalysisState();
 let liveAnalysis = null;
 let liveStereo = null;
+let lastReportedError = '';
+
+function reportRenderError(mode, err) {
+  const key = mode + '::' + (err?.message || String(err));
+  if (key === lastReportedError) return;
+  lastReportedError = key;
+  const msg = `RENDER ERROR in mode "${mode}": ${err?.message || err}`;
+  console.error('[vizuaboy]', msg, err);
+  if (typeof window.vizuaboyDiag === 'function') window.vizuaboyDiag(msg);
+}
 
 export function initVisual(canvasEl) {
   canvas = canvasEl;
@@ -82,7 +92,11 @@ function loop(ts) {
   liveStereo = stereoFrame(state.driverId);
 
   syncBackgroundPlayback(state.playing, getTime());
-  render(ts / 1000, dt);
+  try {
+    render(ts / 1000, dt);
+  } catch (err) {
+    reportRenderError(state.mode, err);
+  }
 
   raf = requestAnimationFrame(loop);
 }
@@ -101,31 +115,37 @@ export function render(t, dt) {
 
   let bgDrawn = false;
   if (state.bgMedia) {
-    bgDrawn = drawDistortedBackground({
-      g,
-      w,
-      h,
-      t,
-      analysis: liveAnalysis,
-      analysisState,
-      state,
-    });
+    try {
+      bgDrawn = drawDistortedBackground({
+        g, w, h, t,
+        analysis: liveAnalysis,
+        analysisState,
+        state,
+      });
+    } catch (err) {
+      reportRenderError('background', err);
+    }
   }
 
   const viz = MODES[state.mode] || hybrid;
-
-  viz({
-    g,
-    w,
-    h,
-    t,
-    dt,
-    analysis: liveAnalysis,
-    analysisState,
-    stereo: liveStereo,
-    state,
-    bgDrawn,
-  });
+  try {
+    viz({
+      g, w, h, t, dt,
+      analysis: liveAnalysis,
+      analysisState,
+      stereo: liveStereo,
+      state,
+      bgDrawn,
+    });
+  } catch (err) {
+    reportRenderError(state.mode, err);
+    // fallback draw so canvas isn't frozen blank
+    g.fillStyle = '#111';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#ff6b6b';
+    g.font = '24px ui-monospace,monospace';
+    g.fillText('MODE ERROR: ' + state.mode, 40, 60);
+  }
 }
 
 export function stopVisual() {
