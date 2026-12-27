@@ -61,7 +61,6 @@ export function loadBackgroundFile(file) {
       return;
     }
 
-    // Video path
     if (videoEl) {
       try { videoEl.pause(); } catch {}
       videoEl.remove();
@@ -101,7 +100,7 @@ export function loadBackgroundFile(file) {
         1: 'aborted',
         2: 'network error',
         3: 'decode error (unsupported codec — try H.264 MP4 or WebM)',
-        4: 'format not supported by this browser (some MOV/HEVC variants may not play on this device)',
+        4: 'format not supported by this browser',
       };
       reject(Error('Video failed: ' + (map[code] || 'unknown')));
     };
@@ -136,7 +135,6 @@ export function syncBackgroundPlayback(playing, time) {
 
   if (playing) {
     if (v.paused) v.play().catch(() => {});
-
     const dur = v.duration || 1;
     if (Math.abs(v.currentTime - (time % dur)) > 0.25) {
       try { v.currentTime = time % dur; } catch {}
@@ -356,6 +354,91 @@ export function drawDistortedBackground({ g, w, h, t, analysis, analysisState, s
         effectCtx.drawImage(frameCanvas, 0, y, pw, hh, (Math.random() - 0.5) * 90, y, pw, hh);
       }
     }
+  } else if (mode === 'thermal') {
+    // False-color / infrared / solarized landscape filter applied to uploaded media
+    let imgData;
+    try {
+      imgData = frameCtx.getImageData(0, 0, pw, ph);
+    } catch (e) {
+      effectCtx.drawImage(frameCanvas, 0, 0);
+      g.save();
+      g.globalAlpha = state.bgOpacity;
+      g.drawImage(effectCanvas, 0, 0, w, h);
+      g.restore();
+      return true;
+    }
+
+    const d = imgData.data;
+    const look = Math.floor((t / 8) % 6);
+
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i] / 255;
+      const gr = d[i + 1] / 255;
+      const b = d[i + 2] / 255;
+      const lum = 0.299 * r + 0.587 * gr + 0.114 * b;
+      let nr, ng, nb;
+
+      if (look === 0) {
+        nr = Math.min(1, lum * 1.15 + 0.35);
+        ng = Math.min(1, lum * 0.45 + 0.08);
+        nb = Math.min(1, lum * 1.25 + 0.5);
+      } else if (look === 1) {
+        if (lum > 0.5) {
+          nr = Math.min(1, lum * 1.1 + 0.3);
+          ng = Math.min(1, lum * 0.55);
+          nb = Math.min(1, lum * 1.1 + 0.35);
+        } else {
+          nr = Math.min(1, lum * 0.6 + 0.1);
+          ng = Math.min(1, lum * 1.0 + 0.25);
+          nb = Math.min(1, lum * 0.55 + 0.2);
+        }
+      } else if (look === 2) {
+        const edge = Math.abs(lum - 0.5) * 2;
+        nr = Math.min(1, lum * 1.4 + edge * 0.2);
+        ng = Math.min(1, (1 - lum) * 0.45 + edge * 0.15);
+        nb = Math.min(1, lum * 0.9 + 0.35);
+      } else if (look === 3) {
+        if (lum > 0.48) {
+          nr = Math.min(1, lum * 0.55);
+          ng = Math.min(1, lum * 1.35);
+          nb = Math.min(1, lum * 0.4);
+        } else {
+          nr = Math.min(1, lum * 1.3 + 0.15);
+          ng = Math.min(1, lum * 0.45 + 0.05);
+          nb = Math.min(1, lum * 1.25 + 0.25);
+        }
+      } else if (look === 4) {
+        const hue = (lum * 320 + t * 40) % 360;
+        const c = 0.75;
+        const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+        let rr = 0, gg = 0, bb = 0;
+        if (hue < 60) { rr = c; gg = x; }
+        else if (hue < 120) { rr = x; gg = c; }
+        else if (hue < 180) { gg = c; bb = x; }
+        else if (hue < 240) { gg = x; bb = c; }
+        else if (hue < 300) { rr = x; bb = c; }
+        else { rr = c; bb = x; }
+        nr = rr; ng = gg; nb = bb;
+      } else {
+        if (lum > 0.5) {
+          nr = Math.min(1, lum * 0.45);
+          ng = Math.min(1, lum * 1.15 + 0.1);
+          nb = Math.min(1, lum * 0.4);
+        } else {
+          nr = Math.min(1, lum * 1.0 + 0.45);
+          ng = Math.min(1, lum * 1.0 + 0.4);
+          nb = Math.min(1, lum * 0.9 + 0.3);
+        }
+      }
+
+      const boost = 1 + (rms * 0.4 + high * 0.25) * react;
+      d[i]     = Math.max(0, Math.min(255, nr * 255 * boost));
+      d[i + 1] = Math.max(0, Math.min(255, ng * 255 * boost));
+      d[i + 2] = Math.max(0, Math.min(255, nb * 255 * boost));
+      d[i + 3] = 255;
+    }
+
+    effectCtx.putImageData(imgData, 0, 0);
   }
 
   g.save();
