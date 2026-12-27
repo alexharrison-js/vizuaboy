@@ -13,6 +13,10 @@ export const state = {
   bloom: true,
   overlay: true,
 
+  // NEW: randomness / variation control
+  randomness: 0.65,      // 0 = deterministic, 1 = fully randomized
+  variationSalt: 1,      // bumped by RESEED button; changes the seed
+
   paletteName: 'ember',
   bg: '#101116',
   primary: '#ff6047',
@@ -21,7 +25,6 @@ export const state = {
   colorMix: 0.45,
   glow: 0.45,
 
-  // background media distortion
   bgMedia: null,
   bgDistortMode: 'slices',
   bgOpacity: 0.85,
