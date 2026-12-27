@@ -52,10 +52,7 @@ export function showUploadProgress(visible, label, pct, mode) {
   const lbl = $('uploadProgressLabel');
   if (!wrap || !fill || !lbl) return;
 
-  if (!visible) {
-    wrap.style.display = 'none';
-    return;
-  }
+  if (!visible) { wrap.style.display = 'none'; return; }
 
   wrap.style.display = 'block';
   fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
@@ -82,9 +79,7 @@ function fmtBytes(n) {
 function readFileWithProgress(file, onProgress) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onprogress = e => {
-      if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total);
-    };
+    reader.onprogress = e => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
     reader.onload = () => resolve(reader.result);
     reader.onerror = () => reject(reader.error || Error('FileReader failed'));
     reader.onabort = () => reject(Error('File read aborted'));
@@ -92,28 +87,32 @@ function readFileWithProgress(file, onProgress) {
   });
 }
 
-function isVideoFile(f) {
-  const ext = extOf(f.name);
-  return VIDEO_EXTS.includes(ext) || f.type.startsWith('video/');
-}
+function isVideoFile(f) { const ext = extOf(f.name); return VIDEO_EXTS.includes(ext) || f.type.startsWith('video/'); }
+function isAudioFile(f) { const ext = extOf(f.name); return AUDIO_EXTS.includes(ext) || f.type.startsWith('audio/'); }
 
-function isAudioFile(f) {
-  const ext = extOf(f.name);
-  return AUDIO_EXTS.includes(ext) || f.type.startsWith('audio/');
+function updateSubOverlay() {
+  const sub = $('subOverlay');
+  if (!sub) return;
+  const audioCount = state.sources.filter(s => s.kind === 'audio').length;
+  const midiCount = state.sources.filter(s => s.kind === 'midi').length;
+  if (audioCount === 0 && midiCount === 0) {
+    sub.textContent = 'NO SESSION LOADED';
+  } else {
+    const parts = [];
+    if (audioCount > 0) parts.push(`${audioCount} SOURCE${audioCount > 1 ? 'S' : ''}`);
+    if (midiCount > 0) parts.push('MIDI');
+    sub.textContent = parts.join(' · ');
+  }
 }
 
 async function loadFiles(fileList) {
   unlockAudio();
   const files = [...(fileList || [])];
   hideError();
-
   if (!files.length) { setStatus('No files selected'); return; }
 
   diag(`loadFiles called with ${files.length} file(s): ${files.map(f => `${f.name} (${fmtBytes(f.size)})`).join(', ')}`);
-
   const useBoth = $('useVideoBoth') && $('useVideoBoth').checked;
-  diag('useVideoBoth: ' + useBoth);
-
   const total = files.length;
   let okCount = 0;
   const errors = [];
@@ -135,22 +134,17 @@ async function loadFiles(fileList) {
 
     try {
       if (isMidi) {
-        diag(`[${idx + 1}/${total}] reading MIDI ${f.name}`);
         setStep(0.1, `[${idx + 1}/${total}] Reading MIDI: ${f.name}`, '');
-        const buf = await readFileWithProgress(f, frac => {
-          setStep(0.1 + frac * 0.4, `[${idx + 1}/${total}] Reading MIDI: ${Math.round(frac * 100)}%`, '');
-        });
+        const buf = await readFileWithProgress(f, frac => setStep(0.1 + frac * 0.4, `[${idx + 1}/${total}] Reading MIDI: ${Math.round(frac * 100)}%`, ''));
         setStep(0.5, `[${idx + 1}/${total}] Parsing MIDI: ${f.name}`, '');
         parseMidi(buf, f.name);
         okCount++;
         setStep(1, `[${idx + 1}/${total}] MIDI loaded: ${f.name}`, 'done');
         setStatus('MIDI loaded: ' + f.name + ' (' + fmtBytes(f.size) + ')');
-        diag(`MIDI loaded: ${f.name}`);
         continue;
       }
 
       if (isVideo) {
-        diag(`[${idx + 1}/${total}] video file ${f.name} (${fmtBytes(f.size)}) — extracting audio`);
         setStep(0.2, `[${idx + 1}/${total}] Extracting audio from ${f.name}…`, '');
         const source = addMediaElementSource(f.name, f, { asVideo: true });
         await new Promise((resolve, reject) => {
@@ -169,31 +163,24 @@ async function loadFiles(fileList) {
           try { el.load(); } catch {}
         });
         source.duration = source.audioEl.duration;
-        diag(`video audio ready: ${source.duration.toFixed(1)}s, ${source.audioEl.videoWidth || 0}x${source.audioEl.videoHeight || 0}`);
         if (useBoth) {
           try {
-            diag('useVideoBoth on → also setting as background');
             setStep(0.7, `[${idx + 1}/${total}] Setting background from ${f.name}…`, '');
             const media = await loadBackgroundFile(f);
             const statusEl = $('bgMediaStatus');
             if (statusEl) statusEl.textContent = media.type.toUpperCase() + ' · ' + media.width + '×' + media.height;
-            diag('background set from video: ' + media.width + '×' + media.height);
           } catch (bgErr) {
-            diag('background setup failed: ' + (bgErr?.message || bgErr));
             errors.push(`Background from ${f.name}: ${bgErr?.message || bgErr}`);
           }
         }
         okCount++;
         setStep(1, `[${idx + 1}/${total}] Loaded video audio: ${f.name} (${source.duration.toFixed(1)}s)`, 'done');
         setStatus('Loaded video audio: ' + f.name + ' (' + source.duration.toFixed(1) + 's)');
-        diag(`audio loaded from video: ${f.name}`);
         continue;
       }
 
       if (isAudio) {
-        diag(`[${idx + 1}/${total}] audio ${f.name} (${fmtBytes(f.size)})`);
         if (isIOS()) {
-          diag(`iOS — using media element path`);
           setStep(0.3, `[${idx + 1}/${total}] Attaching media element: ${f.name}`, '');
           const source = addMediaElementSource(f.name, f, { asVideo: false });
           await new Promise((resolve, reject) => {
@@ -210,44 +197,32 @@ async function loadFiles(fileList) {
           okCount++;
           setStep(1, `[${idx + 1}/${total}] Loaded: ${f.name} (${source.duration.toFixed(1)}s)`, 'done');
           setStatus('Loaded ' + f.name + ' (' + source.duration.toFixed(1) + 's)');
-          diag(`audio loaded (iOS): ${f.name}`);
           continue;
         }
-
         setStep(0.05, `[${idx + 1}/${total}] Reading ${f.name} (${fmtBytes(f.size)})`, '');
         const arrayBuffer = await readFileWithProgress(f, frac => {
           const pct = Math.round(frac * 100);
-          setStep(0.05 + frac * 0.35, `[${idx + 1}/${total}] Reading ${f.name}: ${pct}% (${fmtBytes(Math.round(f.size * frac))} / ${fmtBytes(f.size)})`, '');
-          if (pct % 25 === 0) diag(`read progress: ${pct}%`);
+          setStep(0.05 + frac * 0.35, `[${idx + 1}/${total}] Reading ${f.name}: ${pct}%`, '');
         });
-        diag(`read complete: ${fmtBytes(arrayBuffer.byteLength)}`);
         setStep(0.45, `[${idx + 1}/${total}] Decoding ${f.name}…`, '');
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const decodeStart = performance.now();
         let buffer;
         try { buffer = await decodeAudioFromArrayBuffer(arrayBuffer); }
         catch (err) { throw Error(`decode failed (${err?.message || 'unknown'}). Try WAV, MP3, or M4A.`); }
-        const decodeMs = Math.round(performance.now() - decodeStart);
-        diag(`decoded in ${decodeMs}ms: ${buffer.duration.toFixed(1)}s, ${buffer.sampleRate}Hz, ${buffer.numberOfChannels}ch`);
         setStep(0.85, `[${idx + 1}/${total}] Decoded ${f.name} (${buffer.duration.toFixed(1)}s)`, '');
         addAudioBuffer(f.name, buffer);
         okCount++;
         setStep(1, `[${idx + 1}/${total}] Loaded: ${f.name}`, 'done');
         setStatus('Loaded ' + f.name + ' (' + buffer.duration.toFixed(1) + 's)');
-        diag(`audio loaded: ${f.name}`);
         continue;
       }
 
-      const msg = `Unsupported file "${f.name}". Audio: WAV/MP3/M4A/OGG/FLAC/AIFF. Video: MP4/MOV/WEBM/M4V. MIDI: .mid/.midi`;
+      const msg = `Unsupported file "${f.name}".`;
       errors.push(msg);
       setStep(1, `[${idx + 1}/${total}] Skipped: ${f.name}`, 'error');
-      diag('unsupported: ' + f.name + ' (' + (f.type || ext) + ')');
     } catch (err) {
       const reason = err?.message || String(err);
-      const msg = `Failed: "${f.name}" — ${reason}`;
-      errors.push(msg);
-      diag('FAILED: ' + f.name + ' — ' + reason);
-      console.error('[vizuaboy] error for', f.name, err);
+      errors.push(`Failed: "${f.name}" — ${reason}`);
       setStep(1, `[${idx + 1}/${total}] FAILED: ${f.name}`, 'error');
       await new Promise(r => setTimeout(r, 400));
     }
@@ -269,24 +244,17 @@ async function loadBackground(fileList) {
   const ext = extOf(f.name);
   const isImage = f.type.startsWith('image/') || IMAGE_EXTS.includes(ext);
   const isVideo = f.type.startsWith('video/') || VIDEO_EXTS.includes(ext);
-  if (!isImage && !isVideo) {
-    showError(`Background must be an image or short video. Got: ${f.name}`);
-    setStatus('Background failed');
-    return;
-  }
+  if (!isImage && !isVideo) { showError(`Background must be an image or short video. Got: ${f.name}`); setStatus('Background failed'); return; }
   try {
-    diag('loading background: ' + f.name + ' (' + fmtBytes(f.size) + ')');
     showUploadProgress(true, `Loading background: ${f.name} (${fmtBytes(f.size)})`, 30, '');
     const media = await loadBackgroundFile(f);
     showUploadProgress(true, `Background ready: ${f.name}`, 100, 'done');
     const statusEl = $('bgMediaStatus');
     if (statusEl) statusEl.textContent = media.type.toUpperCase() + ' · ' + media.width + '×' + media.height;
     setStatus('Background loaded: ' + f.name);
-    diag('background loaded: ' + f.name);
     setTimeout(() => showUploadProgress(false), 900);
   } catch (err) {
-    const reason = err?.message || String(err);
-    showError(`Background failed: "${f.name}" — ${reason}`);
+    showError(`Background failed: "${f.name}" — ${(err?.message || err)}`);
     setStatus('Background failed');
     showUploadProgress(false);
   }
@@ -338,6 +306,7 @@ function renderSources() {
     if (bpmLabel) bpmLabel.textContent = 'AUDIO REACTIVE';
   }
   renderDriverSelect();
+  updateSubOverlay();
 }
 
 function renderDriverSelect() {
@@ -385,10 +354,8 @@ export function bindUI() {
   const playBtn = $('play');
   if (playBtn) {
     playBtn.onclick = () => {
-      if (state.playing) {
-        stop(false);
-        playBtn.textContent = '▶ PLAY';
-      } else {
+      if (state.playing) { stop(false); playBtn.textContent = '▶ PLAY'; }
+      else {
         try {
           if (play()) {
             playBtn.textContent = 'Ⅱ PAUSE';
@@ -404,8 +371,7 @@ export function bindUI() {
   const stopBtn = $('stop');
   if (stopBtn) stopBtn.onclick = () => { stop(true); if (playBtn) playBtn.textContent = '▶ PLAY'; };
 
-  const errClose = $('errorBannerClose');
-  if (errClose) errClose.onclick = hideError;
+  const errClose = $('errorBannerClose'); if (errClose) errClose.onclick = hideError;
 
   const fileInput = $('files');
   if (fileInput) {
@@ -489,12 +455,12 @@ export function bindUI() {
   const driverSelect = $('driverSelect');
   if (driverSelect) driverSelect.onchange = e => { state.driverId = e.target.value; };
 
+  // MODE BUTTONS — never put the mode name in the overlay
   document.querySelectorAll('[data-mode]').forEach(b => {
     b.onclick = () => {
       state.mode = b.dataset.mode;
       document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x === b));
-      const sub = $('subOverlay');
-      if (sub) sub.textContent = `${state.sources.filter(s => s.kind === 'audio').length} SOURCE(S) · ${state.mode.toUpperCase()}`;
+      updateSubOverlay();
     };
   });
 
@@ -507,7 +473,6 @@ export function bindUI() {
     glowAmt: ['glow', 'glowVal', 100],
     randomness: ['randomness', 'randomnessVal', 100],
   };
-
   for (const [id, [key, out, div]] of Object.entries(sliders)) {
     const input = $(id);
     if (!input) continue;
@@ -518,12 +483,10 @@ export function bindUI() {
     };
   }
 
-  // Reseed button
   const reseedBtn = $('reseed');
   if (reseedBtn) {
     reseedBtn.onclick = () => {
       state.variationSalt = (state.variationSalt || 1) + 1;
-      diag(`reseeded → variationSalt=${state.variationSalt}`);
       setStatus('Reseeded — new composition');
     };
   }
@@ -532,12 +495,7 @@ export function bindUI() {
   const labels = $('labels'); if (labels) labels.onchange = e => { state.overlay = e.target.checked; };
 
   const presets = $('presets');
-  if (presets) {
-    presets.onclick = e => {
-      const b = e.target.closest('[data-p]');
-      if (b) applyPalette(b.dataset.p);
-    };
-  }
+  if (presets) presets.onclick = e => { const b = e.target.closest('[data-p]'); if (b) applyPalette(b.dataset.p); };
 
   const colorBindings = [['bg', 'bg'], ['accent', 'primary'], ['accent2', 'secondary'], ['grid', 'grid']];
   for (const [id, key] of colorBindings) {
@@ -552,23 +510,19 @@ export function bindUI() {
   }
 
   const randomBtn = $('random');
-  if (randomBtn) {
-    randomBtn.onclick = () => {
-      Object.assign(state, randomPalette());
-      state.paletteName = null;
-      syncPaletteSwatch(null);
-      syncColorInputs();
-    };
-  }
+  if (randomBtn) randomBtn.onclick = () => {
+    Object.assign(state, randomPalette());
+    state.paletteName = null;
+    syncPaletteSwatch(null);
+    syncColorInputs();
+  };
 
   const title = $('title');
-  if (title) {
-    title.oninput = e => {
-      state.title = e.target.value || 'SEQUENCE / VISUAL';
-      const overlay = $('titleOverlay');
-      if (overlay) overlay.textContent = state.title;
-    };
-  }
+  if (title) title.oninput = e => {
+    state.title = e.target.value || 'SEQUENCE / VISUAL';
+    const overlay = $('titleOverlay');
+    if (overlay) overlay.textContent = state.title;
+  };
 
   const aspect = $('aspect');
   if (aspect) aspect.onchange = e => { state.aspect = e.target.value; resize(); };
@@ -583,18 +537,15 @@ export function bindUI() {
     if (isIOS()) { saveToPhotos.checked = true; state.saveToPhotos = true; }
     else { saveToPhotos.checked = false; state.saveToPhotos = false; }
     saveToPhotos.onchange = e => { state.saveToPhotos = e.target.checked; };
-    diag('saveToPhotos initialized to ' + state.saveToPhotos + ' (iOS=' + isIOS() + ')');
   }
 
   const snapshotBtn = $('snapshot'); if (snapshotBtn) snapshotBtn.onclick = snapshot;
 
   const fullscreenBtn = $('fullscreen');
-  if (fullscreenBtn) {
-    fullscreenBtn.onclick = () => {
-      const p = document.querySelector('.preview');
-      if (p && p.requestFullscreen) p.requestFullscreen();
-    };
-  }
+  if (fullscreenBtn) fullscreenBtn.onclick = () => {
+    const p = document.querySelector('.preview');
+    if (p && p.requestFullscreen) p.requestFullscreen();
+  };
 
   const exportBtn = $('export'); if (exportBtn) exportBtn.onclick = exportBundle;
   const savePhotosBtn = $('savePhotos'); if (savePhotosBtn) savePhotosBtn.onclick = exportToPhotos;
@@ -603,4 +554,5 @@ export function bindUI() {
 
   syncColorInputs();
   renderSources();
+  updateSubOverlay();
 }
