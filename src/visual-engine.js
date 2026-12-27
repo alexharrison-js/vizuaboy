@@ -20,6 +20,9 @@ import pangMarta from './visualizers/pang-marta.js';
 import strangeProjectors from './visualizers/strange-projectors.js';
 import psychofuturist from './visualizers/psychofuturist.js';
 import thermal from './visualizers/thermal.js';
+import magi from './visualizers/magi.js';
+import deadSea from './visualizers/dead-sea.js';
+import angel from './visualizers/angel.js';
 
 const MODES = {
   terrain,
@@ -39,6 +42,9 @@ const MODES = {
   strange: strangeProjectors,
   psycho: psychofuturist,
   thermal,
+  magi,
+  dead_sea: deadSea,
+  angel,
 };
 
 let canvas, ctx, raf = 0, last = 0;
@@ -88,7 +94,6 @@ export function render(t, dt) {
   const w = canvas.width;
   const h = canvas.height;
 
-  // Dashboard draws its own light paper background unless a background media is loaded
   if (state.mode !== 'dashboard' || state.bgMedia) {
     g.fillStyle = state.bg;
     g.fillRect(0, 0, w, h);
