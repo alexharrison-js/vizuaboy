@@ -15,7 +15,7 @@ import {
 } from './audio-engine.js';
 import { parseMidi, getBpm } from './midi.js';
 import { resize } from './visual-engine.js';
-import { exportBundle, exportToPhotos, snapshot, clearCachedExport, getExportCacheInfo } from './export.js';
+import { exportBundle, exportToPhotos, snapshot, clearCachedExport } from './export.js';
 import { loadBackgroundFile, clearBackground } from './background-media.js';
 
 const $ = id => document.getElementById(id);
