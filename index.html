@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=13">
+<link rel="stylesheet" href="./styles.css?v=14">
 </head>
 <body>
 
@@ -33,7 +33,6 @@
     else { wrap.style.display = 'block'; toggle.textContent = 'DIAG: HIDE'; try { localStorage.setItem(STORAGE_KEY, '0'); } catch (e) {} }
   }
   try { if (localStorage.getItem(STORAGE_KEY) === '1') setCollapsed(true); else setCollapsed(false); } catch (e) { setCollapsed(false); }
-
   toggle.addEventListener('click', function () { setCollapsed(wrap.style.display !== 'none'); });
 
   function stamp() { var d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0'); }
@@ -85,12 +84,13 @@
     './src/visualizers/datamosh.js', './src/visualizers/algeventual.js',
     './src/visualizers/pang-marta.js', './src/visualizers/strange-projectors.js',
     './src/visualizers/psychofuturist.js', './src/visualizers/thermal.js',
-    './src/visualizers/magi.js', './src/visualizers/dead-sea.js', './src/visualizers/angel.js'
+    './src/visualizers/magi.js', './src/visualizers/dead-sea.js', './src/visualizers/angel.js',
+    './src/visualizers/neon-streams.js', './src/visualizers/eye-helix.js', './src/visualizers/aes-distort.js'
   ];
 
   var missing = [];
   Promise.all(EXPECTED.map(function (path) {
-    return fetch(path + '?v=13', { cache: 'no-store' }).then(function (res) {
+    return fetch(path + '?v=14', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
     }).catch(function (err) { missing.push(path + ' -> ' + (err.message || 'fetch failed')); });
   })).then(function () {
@@ -226,6 +226,9 @@
           <button data-mode="magi">MAGI SYSTEM</button>
           <button data-mode="dead_sea">DEAD SEA</button>
           <button data-mode="angel">ANGEL / A.T. FIELD</button>
+          <button data-mode="neon_streams">NEON STREAMS</button>
+          <button data-mode="eye_helix">EYE HELIX</button>
+          <button data-mode="aes_distort">AES DISTORT</button>
         </div>
         <div class="field" style="margin-top:15px"><label>REACTIVITY <b id="reactVal">75%</b></label><input id="react" type="range" min="0" max="150" value="75"></div>
         <div class="field"><label>MOTION / SPEED <b id="speedVal">50%</b></label><input id="speed" type="range" min="0" max="100" value="50"></div>
@@ -307,6 +310,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=13"></script>
+<script type="module" src="./src/main.js?v=14"></script>
 </body>
 </html>
