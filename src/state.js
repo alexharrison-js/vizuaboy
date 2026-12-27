@@ -22,7 +22,7 @@ export const state = {
   glow: 0.45,
 
   // background media distortion
-  bgMedia: null,           // { type:'image'|'video', el, url, width, height }
+  bgMedia: null,
   bgDistortMode: 'slices',
   bgOpacity: 0.85,
   bgDistort: 0.7,
@@ -33,6 +33,7 @@ export const state = {
   title: 'SEQUENCE / VISUAL',
   embedAudio: true,
   includeWav: true,
+  saveToPhotos: false,
 };
 
 export function activeAudio() {
