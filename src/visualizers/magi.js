@@ -1,10 +1,7 @@
 // src/visualizers/magi.js
-// Evangelion MAGI-01 "DANANG TYPE-B DEFENSE SCREEN" visualizer.
-// Faithful to reference: left/right dense cyan/green telemetry packet columns,
-// concentric green radar rings, rotated hot-orange hexagonal defense screen
-// subdivided into 6 wedges labeled MELCHIOR 1 / BALTHASAR 2 / CASPER 3,
-// central MAGI 01 box, bottom green segmented arc meter, four orange-bordered
-// corner HUD boxes with live counters. All data elements react to audio.
+// Evangelion MAGI-01 Defense Screen. Default colors match the reference:
+// green telemetry, orange/red hex screen + HUD. When the user changes Color Lab
+// primary/secondary/grid/bg, those colors override the defaults live.
 
 import { makeSeed, makeRng, pick } from './seed-utils.js';
 
@@ -71,21 +68,32 @@ export default function magi({ g, w, h, t, analysis, state }) {
   const low = analysis ? analysis.low : 0.2;
   const high = analysis ? analysis.high : 0.2;
 
+  // Color Lab override with defaults
+  const custom = state.paletteName === null || state.paletteName !== 'ember';
+  const cPrimary   = custom ? state.primary   : '#ff5a1a'; // hex + HUD headers
+  const cSecondary = custom ? state.secondary : '#4ec987'; // telemetry green
+  const cGrid      = custom ? state.grid      : '#2a5a3c'; // faint radar / frame
+  const cBg        = custom && state.bg !== '#101116' ? state.bg : '#040a06';
+  const cBright    = custom ? state.secondary : '#d8ffe9';
+  const cAmber     = custom ? state.primary   : '#ffb648';
+
   const cx = w / 2, cy = h / 2;
 
-  g.fillStyle = '#040a06';
+  g.fillStyle = cBg;
   g.fillRect(0, 0, w, h);
 
-  // 1. Concentric faint green radar rings
+  // 1. Concentric faint radar rings
   const baseR = Math.min(w, h) * 0.20;
   for (let i = 1; i <= 8; i++) {
     const f = i / 8;
-    g.strokeStyle = `rgba(45, 165, 105, ${0.10 + (1 - f) * 0.28})`;
+    g.strokeStyle = cGrid;
+    g.globalAlpha = 0.10 + (1 - f) * 0.28;
     g.lineWidth = 1.4;
     g.beginPath();
     g.arc(cx, cy, baseR * (0.55 + f * 1.4) + low * 8 * react * (i % 2 ? 1 : -1), 0, Math.PI * 2);
     g.stroke();
   }
+  g.globalAlpha = 1;
 
   // 2. Left & right telemetry packet columns
   const sideX = [w * 0.03, w - w * 0.03 - w * 0.19];
@@ -93,13 +101,15 @@ export default function magi({ g, w, h, t, analysis, state }) {
   const sideTop = h * 0.05, sideBot = h * 0.95;
 
   for (let s = 0; s < 2; s++) {
-    g.strokeStyle = 'rgba(45, 165, 105, 0.28)';
+    g.strokeStyle = cGrid;
+    g.globalAlpha = 0.4;
     g.lineWidth = 1;
     g.strokeRect(sideX[s], sideTop, sideW, sideBot - sideTop);
   }
+  g.globalAlpha = 1;
 
   for (const x of [w * 0.025, w - w * 0.025]) {
-    g.fillStyle = 'rgba(45, 165, 105, 0.35)';
+    g.fillStyle = cGrid;
     for (let y = sideTop; y < sideBot; y += 10) g.fillRect(x, y, 2, 6);
   }
 
@@ -109,7 +119,7 @@ export default function magi({ g, w, h, t, analysis, state }) {
     const x0 = sideX[pk.side] + 14;
     let x = x0;
     const bright = e > 0.35;
-    g.fillStyle = bright ? '#d8ffe9' : '#4ec987';
+    g.fillStyle = bright ? cBright : cSecondary;
     for (const d of pk.dashes) {
       g.fillRect(x, y, d.len, (d.filled || bright) ? 5 : 3);
       x += d.len + d.gap;
@@ -118,7 +128,8 @@ export default function magi({ g, w, h, t, analysis, state }) {
   }
 
   // 3. Horizontal circuit traces into hex
-  g.strokeStyle = 'rgba(78, 201, 135, 0.75)';
+  g.strokeStyle = cSecondary;
+  g.globalAlpha = 0.75;
   g.lineWidth = 2;
   for (const dir of [-1, 1]) {
     const y = cy;
@@ -133,6 +144,7 @@ export default function magi({ g, w, h, t, analysis, state }) {
       g.stroke();
     }
   }
+  g.globalAlpha = 1;
 
   // 4. Central rotated hexagonal defense screen
   const hexR = Math.min(w, h) * 0.30 + rms * 18 * react;
@@ -140,9 +152,9 @@ export default function magi({ g, w, h, t, analysis, state }) {
   g.translate(cx, cy);
   g.rotate(t * cachedPlan.rotationSpeed);
 
-  g.shadowColor = '#ff5a1a';
+  g.shadowColor = cPrimary;
   g.shadowBlur = 14 + high * 18 * react;
-  g.strokeStyle = '#ff5a1a';
+  g.strokeStyle = cPrimary;
   g.lineWidth = 3.2;
 
   const drawHex = (radius, sy = 0.9) => {
@@ -161,7 +173,7 @@ export default function magi({ g, w, h, t, analysis, state }) {
   const innerR = hexR * 0.22, outerR = hexR * 0.90;
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    g.strokeStyle = '#ff7a35'; g.lineWidth = 1.8;
+    g.strokeStyle = cPrimary; g.globalAlpha = 0.75; g.lineWidth = 1.8;
     g.beginPath();
     g.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR * 0.9);
     g.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR * 0.9);
@@ -173,8 +185,9 @@ export default function magi({ g, w, h, t, analysis, state }) {
     g.lineTo(Math.cos(midA) * outerR * 0.65, Math.sin(midA) * outerR * 0.65 * 0.9);
     g.stroke();
   }
+  g.globalAlpha = 1;
 
-  g.fillStyle = '#ffb070';
+  g.fillStyle = cAmber;
   g.font = 'bold ' + Math.round(w * 0.0115) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
   g.textAlign = 'center';
   for (let i = 0; i < 6; i++) {
@@ -190,10 +203,10 @@ export default function magi({ g, w, h, t, analysis, state }) {
   g.shadowBlur = 0;
   const boxW = hexR * 0.44, boxH = hexR * 0.26;
   g.fillStyle = 'rgba(20, 8, 4, 0.86)';
-  g.strokeStyle = '#ff8844'; g.lineWidth = 2.4;
+  g.strokeStyle = cPrimary; g.lineWidth = 2.4;
   g.fillRect(-boxW / 2, -boxH / 2, boxW, boxH);
   g.strokeRect(-boxW / 2, -boxH / 2, boxW, boxH);
-  g.fillStyle = '#ffb070';
+  g.fillStyle = cAmber;
   g.font = 'bold ' + Math.round(w * 0.015) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
   g.fillText('MAGI', 0, -boxH * 0.12);
   g.font = 'bold ' + Math.round(w * 0.017) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
@@ -210,7 +223,7 @@ export default function magi({ g, w, h, t, analysis, state }) {
       const a = startA + (endA - startA) * f;
       const e = analysis ? analysis.bins[Math.floor(f * 200)] : 0.2;
       const rr2 = rr + e * 8 * react;
-      g.strokeStyle = e > 0.35 ? '#a8ffcc' : '#2f9e69';
+      g.strokeStyle = e > 0.35 ? cBright : cSecondary;
       g.lineWidth = 2;
       g.beginPath();
       g.moveTo(cx + Math.cos(a) * (rr - 5), cy + Math.sin(a) * (rr - 5));
@@ -223,24 +236,24 @@ export default function magi({ g, w, h, t, analysis, state }) {
   function drawHudBox(x, y, bw, bh, header, footer, bigNum, alignRight) {
     g.fillStyle = 'rgba(8, 4, 2, 0.94)';
     g.fillRect(x, y, bw, bh);
-    g.strokeStyle = '#ff8024'; g.lineWidth = 3;
+    g.strokeStyle = cPrimary; g.lineWidth = 3;
     g.strokeRect(x, y, bw, bh);
-    g.fillStyle = '#ff8024';
+    g.fillStyle = cPrimary;
     g.fillRect(x - 7, y + 6, 5, bh - 12);
     g.fillRect(x + bw + 2, y + 6, 5, bh - 12);
 
     const tx = alignRight ? x + bw - 12 : x + 12;
     g.textAlign = alignRight ? 'right' : 'left';
-    g.fillStyle = '#ff5a2a';
+    g.fillStyle = cPrimary;
     g.font = 'bold ' + Math.round(bh * 0.26) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
     g.fillText(header, tx, y + bh * 0.42);
 
     if (bigNum) {
-      g.fillStyle = '#ffb648';
+      g.fillStyle = cAmber;
       g.font = 'bold ' + Math.round(bh * 0.46) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
       g.fillText(bigNum, tx, y + bh * 0.86);
     } else {
-      g.fillStyle = '#ffa050';
+      g.fillStyle = cAmber;
       g.font = 'bold ' + Math.round(bh * 0.27) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
       g.fillText(footer, tx, y + bh * 0.80);
     }
@@ -273,7 +286,9 @@ export default function magi({ g, w, h, t, analysis, state }) {
   for (let y = 0; y < h; y += 3) g.fillRect(0, y, w, 1);
 
   if (high > 0.45 || rms > 0.28) {
-    g.fillStyle = `rgba(255, 90, 40, ${Math.min(0.14, rms * 0.3)})`;
+    g.fillStyle = cPrimary;
+    g.globalAlpha = Math.min(0.14, rms * 0.3);
     g.fillRect(0, 0, w, h);
+    g.globalAlpha = 1;
   }
 }
