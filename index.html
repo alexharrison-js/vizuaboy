@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101116">
 <title>Vizuaboy — SEQUENCE / VISUAL</title>
-<link rel="stylesheet" href="./styles.css?v=10">
+<link rel="stylesheet" href="./styles.css?v=11">
 </head>
 <body>
 
@@ -17,15 +17,7 @@
   <div id="boot-diag-lines" style="padding:10px 14px;white-space:pre-wrap;max-height:38vh;overflow:auto">Initializing…</div>
 </div>
 
-<button id="boot-diag-toggle"
-        style="position:fixed;bottom:14px;right:14px;z-index:99999;
-               background:#1a0a0d;color:#ffb3b3;border:2px solid #ff6b6b;
-               padding:8px 12px;border-radius:6px;
-               font:bold 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
-               letter-spacing:.08em;cursor:pointer;
-               box-shadow:0 4px 14px rgba(0,0,0,0.6)">
-  DIAG: SHOW
-</button>
+<button id="boot-diag-toggle" style="position:fixed;bottom:14px;right:14px;z-index:99999;background:#1a0a0d;color:#ffb3b3;border:2px solid #ff6b6b;padding:8px 12px;border-radius:6px;font:bold 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,0.6)">DIAG: SHOW</button>
 
 <script>
 (function () {
@@ -37,36 +29,14 @@
   var lines = [];
 
   function setCollapsed(collapsed) {
-    if (collapsed) {
-      wrap.style.display = 'none';
-      toggle.textContent = 'DIAG: SHOW';
-      try { localStorage.setItem(STORAGE_KEY, '1'); } catch (e) {}
-    } else {
-      wrap.style.display = 'block';
-      toggle.textContent = 'DIAG: HIDE';
-      try { localStorage.setItem(STORAGE_KEY, '0'); } catch (e) {}
-    }
+    if (collapsed) { wrap.style.display = 'none'; toggle.textContent = 'DIAG: SHOW'; try { localStorage.setItem(STORAGE_KEY, '1'); } catch (e) {} }
+    else { wrap.style.display = 'block'; toggle.textContent = 'DIAG: HIDE'; try { localStorage.setItem(STORAGE_KEY, '0'); } catch (e) {} }
   }
+  try { if (localStorage.getItem(STORAGE_KEY) === '1') setCollapsed(true); else setCollapsed(false); } catch (e) { setCollapsed(false); }
 
-  try {
-    if (localStorage.getItem(STORAGE_KEY) === '1') setCollapsed(true);
-    else setCollapsed(false);
-  } catch (e) { setCollapsed(false); }
+  toggle.addEventListener('click', function () { setCollapsed(wrap.style.display !== 'none'); });
 
-  toggle.addEventListener('click', function () {
-    var currentlyCollapsed = wrap.style.display === 'none';
-    setCollapsed(!currentlyCollapsed);
-  });
-
-  function stamp() {
-    var d = new Date();
-    return (
-      String(d.getHours()).padStart(2, '0') + ':' +
-      String(d.getMinutes()).padStart(2, '0') + ':' +
-      String(d.getSeconds()).padStart(2, '0')
-    );
-  }
-
+  function stamp() { var d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0'); }
   function diag(msg) {
     lines.push('[' + stamp() + '] ' + msg);
     while (lines.length > 60) lines.shift();
@@ -75,27 +45,16 @@
     if (wrap.style.display === 'none') toggle.style.borderColor = '#ffcc00';
     try { console.log('[vizuaboy diag]', msg); } catch (e) {}
   }
-
   window.vizuaboyDiag = diag;
-
   diag('inline bootstrap running');
   diag('location: ' + location.href);
   diag('userAgent: ' + navigator.userAgent.slice(0, 120));
 
   window.addEventListener('error', function (e) {
-    if (e && e.target && e.target !== window) {
-      diag('RESOURCE ERROR: ' + (e.target.tagName || '?') +
-           (e.target.src ? ' src=' + String(e.target.src).split('/').slice(-2).join('/') : '') +
-           (e.target.href ? ' href=' + String(e.target.href).split('/').slice(-2).join('/') : ''));
-      return;
-    }
-    diag('JS ERROR: ' + (e.message || 'unknown') +
-         (e.filename ? ' @ ' + String(e.filename).split('/').slice(-2).join('/') + ':' + e.lineno : ''));
+    if (e && e.target && e.target !== window) { diag('RESOURCE ERROR: ' + (e.target.tagName || '?') + (e.target.src ? ' src=' + String(e.target.src).split('/').slice(-2).join('/') : '') + (e.target.href ? ' href=' + String(e.target.href).split('/').slice(-2).join('/') : '')); return; }
+    diag('JS ERROR: ' + (e.message || 'unknown') + (e.filename ? ' @ ' + String(e.filename).split('/').slice(-2).join('/') + ':' + e.lineno : ''));
   }, true);
-
-  window.addEventListener('unhandledrejection', function (e) {
-    diag('UNHANDLED REJECTION: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
-  });
+  window.addEventListener('unhandledrejection', function (e) { diag('UNHANDLED REJECTION: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason))); });
 
   function checkDom() {
     diag('canvas#visual present: ' + !!document.getElementById('visual'));
@@ -108,74 +67,37 @@
     diag('navigator.share available: ' + (typeof navigator.share === 'function'));
     diag('navigator.canShare available: ' + (typeof navigator.canShare === 'function'));
   }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', checkDom);
-  } else {
-    checkDom();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', checkDom);
+  else checkDom();
 
   var EXPECTED = [
-    './src/boot-flag.js',
-    './src/state.js',
-    './src/audio-engine.js',
-    './src/midi.js',
-    './src/analysis.js',
-    './src/palette.js',
-    './src/background-media.js',
-    './src/visual-engine.js',
-    './src/export.js',
-    './src/zip.js',
-    './src/ui.js',
-    './src/main.js',
-    './src/visualizers/terrain.js',
-    './src/visualizers/orbit.js',
-    './src/visualizers/bars.js',
-    './src/visualizers/particles.js',
-    './src/visualizers/hybrid.js',
-    './src/visualizers/minimal.js',
-    './src/visualizers/y2k-matrix.js',
-    './src/visualizers/chromatic-prism.js',
-    './src/visualizers/point-cloud.js',
-    './src/visualizers/glitch-mosaic.js',
-    './src/visualizers/dashboard/index.js',
-    './src/visualizers/dashboard/vector.js',
-    './src/visualizers/dashboard/spectrum.js',
-    './src/visualizers/dashboard/roll.js',
-    './src/visualizers/dashboard/aux.js',
-    './src/visualizers/dashboard/lanes.js',
-    './src/visualizers/dashboard/keys.js',
-    './src/visualizers/datamosh.js',
-    './src/visualizers/algeventual.js',
-    './src/visualizers/pang-marta.js',
-    './src/visualizers/strange-projectors.js',
-    './src/visualizers/psychofuturist.js',
-    './src/visualizers/thermal.js'
+    './src/boot-flag.js', './src/state.js', './src/audio-engine.js', './src/midi.js',
+    './src/analysis.js', './src/palette.js', './src/background-media.js', './src/visual-engine.js',
+    './src/export.js', './src/zip.js', './src/ui.js', './src/main.js',
+    './src/visualizers/seed-utils.js',
+    './src/visualizers/terrain.js', './src/visualizers/orbit.js', './src/visualizers/bars.js',
+    './src/visualizers/particles.js', './src/visualizers/hybrid.js', './src/visualizers/minimal.js',
+    './src/visualizers/y2k-matrix.js', './src/visualizers/chromatic-prism.js', './src/visualizers/point-cloud.js',
+    './src/visualizers/glitch-mosaic.js', './src/visualizers/dashboard/index.js',
+    './src/visualizers/dashboard/vector.js', './src/visualizers/dashboard/spectrum.js',
+    './src/visualizers/dashboard/roll.js', './src/visualizers/dashboard/aux.js',
+    './src/visualizers/dashboard/lanes.js', './src/visualizers/dashboard/keys.js',
+    './src/visualizers/datamosh.js', './src/visualizers/algeventual.js',
+    './src/visualizers/pang-marta.js', './src/visualizers/strange-projectors.js',
+    './src/visualizers/psychofuturist.js', './src/visualizers/thermal.js'
   ];
 
   var missing = [];
   Promise.all(EXPECTED.map(function (path) {
-    return fetch(path + '?v=10', { cache: 'no-store' }).then(function (res) {
+    return fetch(path + '?v=11', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) missing.push(path + ' -> HTTP ' + res.status);
-    }).catch(function (err) {
-      missing.push(path + ' -> ' + (err.message || 'fetch failed'));
-    });
+    }).catch(function (err) { missing.push(path + ' -> ' + (err.message || 'fetch failed')); });
   })).then(function () {
-    if (missing.length) {
-      diag('MISSING FILES (' + missing.length + '):');
-      missing.forEach(function (m) { diag('  ' + m); });
-      diag('=> App cannot boot until these files exist on the server.');
-    } else {
-      diag('All ' + EXPECTED.length + ' expected module files reachable OK');
-    }
+    if (missing.length) { diag('MISSING FILES (' + missing.length + '):'); missing.forEach(function (m) { diag('  ' + m); }); diag('=> App cannot boot until these files exist on the server.'); }
+    else diag('All ' + EXPECTED.length + ' expected module files reachable OK');
   });
 
-  setTimeout(function () {
-    if (!window.__VIZUABOY_BOOTED__) {
-      diag('WATCHDOG: main.js never ran after 3s.');
-    } else {
-      diag('WATCHDOG: main.js executed OK');
-    }
-  }, 3000);
+  setTimeout(function () { if (!window.__VIZUABOY_BOOTED__) diag('WATCHDOG: main.js never ran after 3s.'); else diag('WATCHDOG: main.js executed OK'); }, 3000);
 })();
 </script>
 
@@ -232,15 +154,12 @@
           <strong>＋ Tap or drop audio, video, stems or MIDI here</strong>
           WAV · AIFF · MP3 · M4A · OGG · FLAC · AAC · MIDI<br>
           <span class="small">Video containers accepted — MP4 · MOV · WEBM · M4V (audio extracted automatically)</span>
-          <input id="files" class="picker-input" type="file" multiple
-                 accept="audio/*,video/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.weba,.mp4,.mov,.m4v,.mid,.midi">
+          <input id="files" class="picker-input" type="file" multiple accept="audio/*,video/*,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.oga,.flac,.aac,.opus,.webm,.weba,.mp4,.mov,.m4v,.mid,.midi">
         </div>
-
         <label class="check" style="margin-top:10px">
           <input type="checkbox" id="useVideoBoth">
           <span>Use video's audio + picture from the same file (auto-set background)</span>
         </label>
-
         <div id="tracks" style="margin-top:8px"><div class="small">No audio tracks loaded yet.</div></div>
         <div class="midi-info" id="midiInfo" style="margin-top:8px">
           MIDI is optional. Importing a .mid file adds note activity as an additional visual driver; audio remains the primary input.
@@ -261,7 +180,6 @@
           <span class="small">The visualizer warps and reacts to your background in real time</span>
           <input id="bgFiles" class="picker-input" type="file" accept="image/*,video/*,.mov,.mp4,.m4v,.webm">
         </div>
-
         <div class="field" style="margin-top:10px">
           <label>DISTORTION MODE</label>
           <select id="bgDistortMode" style="width:100%">
@@ -309,6 +227,11 @@
         <div class="field"><label>MOTION / SPEED <b id="speedVal">50%</b></label><input id="speed" type="range" min="0" max="100" value="50"></div>
         <div class="field"><label>DETAIL / DENSITY <b id="detailVal">65%</b></label><input id="detail" type="range" min="10" max="100" value="65"></div>
         <div class="field"><label>DEPTH / PERSPECTIVE <b id="depthVal">65%</b></label><input id="depth" type="range" min="0" max="100" value="65"></div>
+
+        <!-- NEW: RANDOMNESS + RESEED -->
+        <div class="field"><label>RANDOMNESS / VARIATION <b id="randomnessVal">65%</b></label><input id="randomness" type="range" min="0" max="100" value="65"></div>
+        <button id="reseed" class="btn-wide" style="margin-bottom:8px">🎲 RESEED COMPOSITION</button>
+
         <label class="check"><input type="checkbox" id="glow" checked> Bloom / glow</label>
         <label class="check"><input type="checkbox" id="labels" checked> Minimal typography overlay</label>
       </div>
@@ -383,6 +306,6 @@
   This is a static web app; it can be hosted on GitHub Pages. Audio analysis and rendering happen in your browser.
 </div>
 
-<script type="module" src="./src/main.js?v=10"></script>
+<script type="module" src="./src/main.js?v=11"></script>
 </body>
 </html>
