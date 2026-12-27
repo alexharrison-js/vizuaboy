@@ -1,8 +1,7 @@
 // src/visualizers/angel.js
-// Evangelion NERV Emergency / A.T. Field / MAGI Lockdown UI visualizer.
-// Reacts to audio like Dashboard: 7-segment clock, hexagonal AT-Field honeycomb,
-// mental toxicity bar charts, psychographic tangled line graph, hazard stripes,
-// emergency banners, and sub-system core panels (MELCHIOR-1, BALTHASAR-2, CASPER-3).
+// Evangelion NERV Emergency / A.T. Field / MAGI Lockdown visualizer.
+// Default colors match reference: red/crimson warnings, amber/orange counters,
+// blue sub-system panels. Color Lab primary/secondary/grid/bg override live.
 
 import { makeSeed, makeRng, pick } from './seed-utils.js';
 
@@ -17,19 +16,6 @@ function buildPlan(rng, w, h, randomness) {
   const hexCols = 12 + Math.floor(rng() * 6);
   const hexRows = 4 + Math.floor(rng() * 3);
   const subLabels = [pick(rng, SUBS), pick(rng, SUBS), pick(rng, SUBS)];
-  const tracePoints = 60 + Math.floor(randomness * 30);
-
-  // tangled psychographic graph points
-  const graph = [];
-  for (let i = 0; i < tracePoints; i++) {
-    graph.push({
-      x: i / tracePoints,
-      y: 0.15 + rng() * 0.7,
-      phase: rng() * 6.28,
-      speed: 1.5 + rng() * 2.5,
-      freqBin: Math.floor(rng() * 256),
-    });
-  }
 
   const hexes = [];
   for (let r = 0; r < hexRows; r++) {
@@ -44,7 +30,7 @@ function buildPlan(rng, w, h, randomness) {
   }
 
   return {
-    mode, hexCols, hexRows, subLabels, graph, hexes,
+    mode, hexCols, hexRows, subLabels, hexes,
     codeNum: 100 + Math.floor(rng() * 899),
     battery: 70 + Math.floor(rng() * 30),
   };
@@ -75,31 +61,35 @@ export default function angel({ g, w, h, t, analysis, analysisState, state }) {
 
   const rms = analysis ? analysis.rms : 0.15;
   const low = analysis ? analysis.low : 0.2;
-  const mid = analysis ? analysis.mid : 0.2;
   const high = analysis ? analysis.high : 0.2;
   const lane = analysisState ? analysisState.laneHits : {};
 
-  const isRed = cachedPlan.mode === 'EMERGENCY RED' || cachedPlan.mode === 'SECURITY LOCKDOWN';
-  const accent = isRed ? '#ff1e1e' : '#ff8a00';
-  const accentBright = isRed ? '#ff6b6b' : '#ffc04d';
+  // Color Lab mapping with defaults
+  const custom = state.paletteName === null || state.paletteName !== 'ember';
+  const cAccent   = custom ? state.primary   : '#ff1e1e';
+  const cBright   = custom ? state.primary   : '#ff6b6b';
+  const cSecond   = custom ? state.secondary : '#ff8a00';
+  const cBlue     = custom ? state.secondary : '#3b82f6';
+  const cGrid     = custom ? state.grid      : '#2a0808';
+  const cBg       = custom && state.bg !== '#101116' ? state.bg : '#060202';
+  const cHazard   = custom ? state.secondary : '#ffd200';
 
-  g.fillStyle = '#060202';
+  g.fillStyle = cBg;
   g.fillRect(0, 0, w, h);
 
-  // ── 1. Top bar: hazard stripes + 非常事態 EMERGENCY CONDITION RED ──
+  // ── 1. Top bar: hazard stripes + emergency banner ──
   const topH = h * 0.16;
-  g.fillStyle = '#180202';
+  g.fillStyle = cGrid;
   g.fillRect(0, 0, w, topH);
 
-  // hazard stripes left/right
   for (const x0 of [0, w - w * 0.14]) {
     g.save();
     g.beginPath(); g.rect(x0, 0, w * 0.14, topH); g.clip();
     const pulse = 0.55 + 0.45 * Math.sin(t * 6);
     for (let i = -topH; i < w * 0.14 + topH; i += 26) {
       g.fillStyle = (i / 26) % 2 === 0
-        ? `rgba(255, 210, 0, ${0.55 + pulse * 0.35})`
-        : `rgba(20, 0, 0, ${0.9})`;
+        ? (custom ? cHazard : `rgba(255, 210, 0, ${0.55 + pulse * 0.35})`)
+        : 'rgba(20, 0, 0, 0.9)';
       g.beginPath();
       g.moveTo(x0 + i, 0);
       g.lineTo(x0 + i + 13, 0);
@@ -110,81 +100,74 @@ export default function angel({ g, w, h, t, analysis, analysisState, state }) {
     g.restore();
   }
 
-  // center warning banner
   const bw = w * 0.46, bh = topH * 0.72;
   const bx = w / 2 - bw / 2, by = topH * 0.12;
-  g.fillStyle = '#a00808';
+  g.fillStyle = cAccent;
   g.fillRect(bx, by, bw, bh);
-  g.strokeStyle = accentBright; g.lineWidth = 3;
+  g.strokeStyle = cBright; g.lineWidth = 3;
   g.strokeRect(bx, by, bw, bh);
 
   g.fillStyle = '#fff0f0';
   g.textAlign = 'center';
   g.font = 'bold ' + Math.round(bh * 0.44) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
-  g.fillText(isRed ? '非常事態' : '警戒態勢', w / 2, by + bh * 0.52);
+  g.fillText('非常事態', w / 2, by + bh * 0.52);
   g.font = 'bold ' + Math.round(bh * 0.24) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
   g.fillText('EMERGENCY · ' + cachedPlan.mode, w / 2, by + bh * 0.86);
   g.textAlign = 'left';
 
-  // ── 2. Left column: 7-seg digital clock + status strips ──
+  // ── 2. Left: 7-seg digital clock ──
   const clockX = w * 0.03, clockY = topH + h * 0.04;
   const clockW = w * 0.44, clockH = h * 0.17;
 
   g.fillStyle = '#0d0303';
-  g.strokeStyle = accent; g.lineWidth = 2.5;
+  g.strokeStyle = cAccent; g.lineWidth = 2.5;
   g.fillRect(clockX, clockY, clockW, clockH);
   g.strokeRect(clockX, clockY, clockW, clockH);
 
-  // digital time driven by audio rms + time
   const secs = Math.floor(t * (1 + rms * 2.5));
   const hh = String(Math.floor(secs / 3600) % 100).padStart(2, '0');
   const mm = String(Math.floor(secs / 60) % 60).padStart(2, '0');
   const ss = String(secs % 60).padStart(2, '0');
-  const timeStr = `${hh}:${mm}:${ss}`;
 
-  g.fillStyle = accentBright;
-  g.shadowColor = accent; g.shadowBlur = 16 + rms * 22 * react;
+  g.fillStyle = cBright;
+  g.shadowColor = cAccent; g.shadowBlur = 16 + rms * 22 * react;
   g.font = 'bold ' + Math.round(clockH * 0.58) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
   g.textAlign = 'center';
-  g.fillText(timeStr, clockX + clockW * 0.44, clockY + clockH * 0.65);
+  g.fillText(`${hh}:${mm}:${ss}`, clockX + clockW * 0.44, clockY + clockH * 0.65);
   g.shadowBlur = 0;
   g.textAlign = 'left';
 
-  // small status boxes under clock
   const statY = clockY + clockH + 12;
   const statW = clockW / 3 - 8;
-  ['STOP', 'SLOW', 'NORMAL', 'RACING'].slice(0, 3).forEach((label, i) => {
+  ['STOP', 'SLOW', 'NORMAL'].forEach((label, i) => {
     const sx = clockX + i * (statW + 10);
     const active = i === Math.min(2, Math.floor(rms * 4 * react));
-    g.fillStyle = active ? accent : '#1a0606';
+    g.fillStyle = active ? cAccent : cGrid;
     g.fillRect(sx, statY, statW, 26);
-    g.strokeStyle = accentBright; g.lineWidth = 1.5;
+    g.strokeStyle = cBright; g.lineWidth = 1.5;
     g.strokeRect(sx, statY, statW, 26);
-    g.fillStyle = active ? '#000' : accentBright;
+    g.fillStyle = active ? '#000' : cBright;
     g.font = 'bold 13px ui-monospace,monospace';
-    g.fillText(label, sx + statW / 2 - 18, statY + 18);
+    g.fillText(label, sx + 8, statY + 18);
   });
 
-  // ── 3. Right-top: PSYCHOGRAPHIC DISPLAY (tangled line graph) ──
+  // ── 3. Right: PSYCHOGRAPHIC DISPLAY ──
   const psyX = w * 0.50, psyY = topH + h * 0.04;
   const psyW = w * 0.46, psyH = h * 0.22;
 
   g.fillStyle = '#080202';
-  g.strokeStyle = accent; g.lineWidth = 2;
+  g.strokeStyle = cAccent; g.lineWidth = 2;
   g.fillRect(psyX, psyY, psyW, psyH);
   g.strokeRect(psyX, psyY, psyW, psyH);
 
-  g.fillStyle = accentBright;
+  g.fillStyle = cBright;
   g.font = 'bold 12px ui-monospace,monospace';
   g.fillText('PSYCHOGRAPHIC DISPLAY', psyX + 10, psyY + 18);
   g.fillText('S.A LANGLEY : EVA-02 PILOT', psyX + 10, psyY + 32);
 
-  // tangled audio-driven line graph
   g.save();
-  g.beginPath();
-  g.rect(psyX + 6, psyY + 38, psyW - 12, psyH - 44);
-  g.clip();
-  g.strokeStyle = '#ffcf40'; g.lineWidth = 1.2;
+  g.beginPath(); g.rect(psyX + 6, psyY + 38, psyW - 12, psyH - 44); g.clip();
+  g.strokeStyle = cSecond; g.lineWidth = 1.2;
   const bins = 48;
   for (let l = 0; l < 6; l++) {
     g.beginPath();
@@ -200,17 +183,16 @@ export default function angel({ g, w, h, t, analysis, analysisState, state }) {
   }
   g.restore();
 
-  // ── 4. Middle-left: MAGI sub-system panel (blue/cyan polygons) ──
+  // ── 4. Middle-left MAGI sub-system panel ──
   const magiY = topH + h * 0.30;
   const magiH = h * 0.24;
   const magiW = w * 0.46;
 
   g.fillStyle = '#080a10';
-  g.strokeStyle = accent; g.lineWidth = 2;
+  g.strokeStyle = cAccent; g.lineWidth = 2;
   g.fillRect(w * 0.03, magiY, magiW, magiH);
   g.strokeRect(w * 0.03, magiY, magiW, magiH);
 
-  // blue sub-system blocks
   const subW = magiW * 0.29, subH = magiH * 0.52;
   const subCoords = [
     [w * 0.03 + magiW * 0.03, magiY + magiH * 0.36],
@@ -219,55 +201,51 @@ export default function angel({ g, w, h, t, analysis, analysisState, state }) {
   ];
   subCoords.forEach(([sx, sy], i) => {
     const e = analysis ? analysis.bins[i * 60 + 20] : 0.25;
-    g.fillStyle = `hsl(${198 + e * 20}, 78%, ${46 + e * 24}%)`;
+    g.fillStyle = custom ? cBlue : `hsl(${198 + e * 20}, 78%, ${46 + e * 24}%)`;
     g.fillRect(sx, sy, subW, subH);
     g.fillStyle = '#04101c';
     g.font = 'bold 15px ui-monospace,monospace';
     g.fillText(cachedPlan.subLabels[i], sx + 10, sy + subH * 0.58);
   });
-  g.fillStyle = accentBright;
+  g.fillStyle = cBright;
   g.font = 'bold 16px ui-monospace,monospace';
   g.fillText('MAGI', w * 0.03 + magiW * 0.5 - 22, magiY + magiH * 0.88);
 
-  // ── 5. Middle-right: MENTAL TOXICITY LEVEL bars ──
+  // ── 5. Middle-right MENTAL TOXICITY LEVEL bars ──
   const toxX = w * 0.50, toxY = magiY;
   const toxW = w * 0.46, toxH = magiH;
 
   g.fillStyle = '#080202';
-  g.strokeStyle = accent; g.lineWidth = 2;
+  g.strokeStyle = cAccent; g.lineWidth = 2;
   g.fillRect(toxX, toxY, toxW, toxH);
   g.strokeRect(toxX, toxY, toxW, toxH);
 
-  g.fillStyle = accentBright;
+  g.fillStyle = cBright;
   g.font = 'bold 13px ui-monospace,monospace';
   g.fillText('MENTAL TOXICITY LEVEL', toxX + 10, toxY + 20);
-  g.fillText('E.C.L PURITY: 99.9999%', toxX + toxW - 185, toxY + 20);
 
-  // 3 horizontal segmented bar rows (00 / 01 / 02)
   for (let row = 0; row < 3; row++) {
     const ry = toxY + 38 + row * ((toxH - 44) / 3);
-    g.fillStyle = accent;
+    g.fillStyle = cAccent;
     g.font = 'bold 16px ui-monospace,monospace';
     g.fillText('0' + row, toxX + 10, ry + 14);
 
     const segs = 22;
     const segW = (toxW - 70) / segs - 3;
-    const e = analysis
-      ? analysis.bins[Math.floor(((row + 1) / 3) * 180)]
-      : 0.25;
+    const e = analysis ? analysis.bins[Math.floor(((row + 1) / 3) * 180)] : 0.25;
     const activeCount = Math.round(segs * Math.min(1, 0.25 + e * 1.2 * react));
 
     for (let s = 0; s < segs; s++) {
       const sx = toxX + 48 + s * (segW + 3);
       const active = s < activeCount;
       g.fillStyle = active
-        ? (s > segs * 0.75 ? '#ff1e1e' : (s > segs * 0.45 ? '#ff8a00' : '#3b82f6'))
-        : '#141a26';
+        ? (s > segs * 0.75 ? cAccent : (s > segs * 0.45 ? cSecond : cBlue))
+        : cGrid;
       g.fillRect(sx, ry, segW, 18);
     }
   }
 
-  // ── 6. Bottom half: Hexagonal A.T. Field / MAGI honeycomb cells ──
+  // ── 6. Hexagonal A.T. Field / MAGI honeycomb ──
   const gridTop = h * 0.57;
   const gridH = h * 0.39;
   const cellR = Math.min((w * 0.94) / (cachedPlan.hexCols * 1.75), gridH / (cachedPlan.hexRows * 1.55));
@@ -280,32 +258,29 @@ export default function angel({ g, w, h, t, analysis, analysisState, state }) {
 
     g.save();
     drawHex(g, cx, cy, cellR * (0.88 + e * 0.12 * react));
-    g.fillStyle = e > 0.28
-      ? `rgba(255, ${Math.floor(30 + pulse * 60)}, 20, ${0.55 + e * 0.45})`
-      : 'rgba(90, 10, 10, 0.35)';
+    g.fillStyle = e > 0.28 ? cAccent : cGrid;
+    g.globalAlpha = e > 0.28 ? (0.55 + e * 0.45) : 0.35;
     g.fill();
-    g.strokeStyle = accentBright; g.lineWidth = 1.8;
+    g.globalAlpha = 1;
+    g.strokeStyle = cBright; g.lineWidth = 1.8;
     g.stroke();
 
-    // inner triangle / code mark on bright cells
     if (e > 0.35) {
       g.fillStyle = '#fff0f0';
-      g.beginPath();
-      g.arc(cx, cy, cellR * 0.22, 0, Math.PI * 2);
-      g.fill();
+      g.beginPath(); g.arc(cx, cy, cellR * 0.22, 0, Math.PI * 2); g.fill();
     }
     g.restore();
   }
 
-  // ── 7. Center security ERROR / FINAL GATE overlay ──
+  // ── 7. Center ERROR / FINAL GATE overlay ──
   const ovW = w * 0.40, ovH = h * 0.14;
   const ovX = w / 2 - ovW / 2, ovY = h * 0.61;
   g.fillStyle = 'rgba(8, 0, 0, 0.88)';
-  g.strokeStyle = accent; g.lineWidth = 3;
+  g.strokeStyle = cAccent; g.lineWidth = 3;
   g.fillRect(ovX, ovY, ovW, ovH);
   g.strokeRect(ovX, ovY, ovW, ovH);
 
-  g.fillStyle = accentBright;
+  g.fillStyle = cBright;
   g.textAlign = 'center';
   g.font = 'bold ' + Math.round(ovH * 0.34) + 'px ui-monospace,SFMono-Regular,Menlo,monospace';
   g.fillText(high > 0.42 ? 'ERROR' : 'STANDBY', w / 2, ovY + ovH * 0.48);
@@ -318,7 +293,9 @@ export default function angel({ g, w, h, t, analysis, analysisState, state }) {
   for (let y = 0; y < h; y += 3) g.fillRect(0, y, w, 1);
 
   if (high > 0.42 || rms > 0.28 || (lane.snare || 0) > 0.35) {
-    g.fillStyle = `rgba(255, 20, 20, ${Math.min(0.18, rms * 0.4)})`;
+    g.fillStyle = cAccent;
+    g.globalAlpha = Math.min(0.18, rms * 0.4);
     g.fillRect(0, 0, w, h);
+    g.globalAlpha = 1;
   }
 }
